@@ -159,7 +159,7 @@ st.set_page_config(
     page_title=get_text(st.session_state.get("ui_language", "de"), "app.page_title"),
     page_icon="🎓",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
 
 # `ui_theme` must exist in session_state BEFORE the CSS below is generated
@@ -580,6 +580,23 @@ def _inject_design_system_css() -> None:
            hint, "?" help icons) were nearly invisible on the dark surface. */
         [data-testid="stFileUploaderDropzoneInstructions"],
         [data-testid="stFileUploaderDropzoneInstructions"] * {{ color: var(--zp-text-muted) !important; }}
+        /* Prominent upload dropzone (pilot feedback: the uploader was hard to
+           find). Accent-colored dashed frame + tinted surface, both themed
+           via tokens so it works in light and dark mode. */
+        div[class*="st-key-zp-card-upload"] {{
+            border-color: var(--zp-accent) !important;
+            border-width: 2px !important;
+        }}
+        div[class*="st-key-zp-card-upload"] [data-testid="stFileUploaderDropzone"] {{
+            border: 2px dashed var(--zp-accent) !important;
+            background: var(--zp-info-bg) !important;
+            padding: 1.6rem 1rem !important;
+        }}
+        div[class*="st-key-zp-card-upload"] [data-testid="stFileUploaderDropzone"] button {{
+            background: var(--zp-accent) !important;
+            color: #ffffff !important;
+            border-color: var(--zp-accent) !important;
+        }}
         [data-testid="stTooltipIcon"],
         [data-testid="stTooltipIcon"] svg {{ color: var(--zp-text-muted) !important; opacity: 1 !important; }}
 
@@ -5432,144 +5449,133 @@ def _render_header_language_switcher() -> None:
     st.session_state.ui_language = _language_option_to_code[selected_language]
 
 
-def render_sidebar() -> None:
+def _render_upload_section() -> None:
     """
-    Renders the sidebar, top to bottom: appearance controls (the UI
-    language switch itself now lives in the main header row, not here -
-    see _render_header_language_switcher() and docs/UX-OPTIMIERUNGEN-
-    README.md Hauptpunkt 5), the Master-module course-list upload
-    ("Kursliste Mastermodule" - the file every MSc Psychology student
-    needs), the optional Bachelor course-list upload for Passerelle
-    students (explicitly worded to make clear it only applies to a small
-    group), and
-    - only when settings.EXPORT_SECTION_PLACEMENT == "sidebar" (its
-    original placement; the default "main" instead renders it as its own
-    card in main(), see docs/UX-OPTIMIERUNGEN-README.md Hauptpunkt 6) -
-    the export section.
+    Renders "Schritt 1: Kursliste hochladen" as a prominent card in the main
+    area (directly under the title, above the tabs) - pilot feedback: the
+    uploader used to sit in the sidebar and testers had to search for it
+    ("ich erwartete ihn auf der Hauptseite"). Holds the required Master
+    course-list uploader (drag & drop), a one-line success summary once a
+    file is loaded, and - collapsed, since only a small group needs it - the
+    optional Passerelle "Zusatzmodule" uploader.
 
-    Side effects on st.session_state: ui_theme (from the appearance
-    toggle), and - indirectly, via handle_file_upload()/the "file removed"
-    branches below - raw_data(_zusatz), processed_modules_main/_zusatz,
-    the derived processed_modules, conflicts, selected_modules,
-    selected_module_keys and selected_course_bases.
+    Must run BEFORE anything that reads st.session_state.processed_modules
+    in the same script run (main() calls it first for that reason): the
+    "file removed -> full reset" branches below write those keys.
+
+    Both uploaders keep explicit, stable `key=`s and neither this function
+    nor its callers use an extra st.rerun() - see the comments on the
+    uploaders for the (historical) widget-state bugs that makes necessary.
     """
-    with st.sidebar:
-        st.header(t("sidebar.header"))
-        st.markdown(t("sidebar.description"))
+    with card("upload", "📤", t("upload.card_title")):
+        st.caption(t("upload.card_hint"))
+        with st.popover(t("upload.where_to_get")):
+            st.markdown(t("app.quickstart_requirements"))
 
-        if settings.SHOW_THEME_SWITCHER:
-            with card("sidebar-appearance", "🎨", t("sidebar.section.appearance")):
-                dark_mode = st.toggle(
-                    t("sidebar.theme_dark_toggle"),
-                    value=st.session_state.get("ui_theme", "light") == "dark",
-                    key="sidebar_theme_toggle",
-                    help=t("sidebar.theme_help"),
+        # Explicit `key=` (not just relying on Streamlit's auto-generated
+        # widget identity): without it, this uploader lost its already-
+        # attached file - reverting to "no file", which then falsely
+        # triggered the full-reset `else` branch below - the moment
+        # ANOTHER widget elsewhere in the same rerun used a *dynamically
+        # changing* key (e.g. the guided-planning "Alle auswählen" button
+        # bumping its data_editor's key, see _select_all_controls()).
+        # Reproduced live: with both a main and a Zusatzmodule file
+        # loaded, clicking "Alle auswählen" called st.rerun(), and on
+        # that very next run this uploader's auto-generated identity
+        # shifted enough to come back empty, wiping the whole session
+        # even though the user never touched either upload widget. A
+        # stable, explicit key removes that dependency on the rest of
+        # the script's widget layout entirely.
+        uploaded_file = st.file_uploader(
+            t("sidebar.upload_label"),
+            type=["csv", "xlsx", "xls"],
+            help=t("sidebar.upload_help"),
+            key="upload_main",
+        )
+
+        if uploaded_file is not None:
+            # Only trigger processing if this is actually a new file.
+            # Streamlit reruns this function on every interaction
+            # (including ones unrelated to the uploader, e.g. toggling a
+            # checkbox elsewhere), and st.file_uploader keeps returning
+            # the same UploadedFile on every rerun as long as the widget
+            # still shows it - so without this guard we'd re-parse the
+            # file (and re-fire the success toast, and reset the
+            # selection) on every single rerun. Compares Streamlit's own
+            # UploadedFile.file_id (a stable per-upload identifier) - an
+            # earlier version compared `uploaded_file.name` against
+            # `str(st.session_state.raw_data)` (the stringified parsed
+            # dataframe's cell *values*), which almost never contains the
+            # filename and so never actually skipped reprocessing.
+            if st.session_state.raw_data_file_id != uploaded_file.file_id:
+                with st.spinner(t("sidebar.parsing")):
+                    handle_file_upload(uploaded_file)
+        else:
+            # Reset state if the main file is removed. This is a full
+            # reset, including any Zusatzmodule upload below - a
+            # Passerelle student's supplementary modules are only
+            # meaningful in the context of their main MSc schedule, so
+            # "remove the main file" is treated as "start over"
+            # end-to-end, same as before this feature existed.
+            st.session_state.raw_data = None
+            st.session_state.raw_data_file_id = None
+            st.session_state.processed_modules_main = []
+            st.session_state.raw_data_zusatz = None
+            st.session_state.raw_data_zusatz_file_id = None
+            st.session_state.processed_modules_zusatz = []
+            st.session_state.processed_modules = []
+            st.session_state.conflicts = []
+            st.session_state.selected_modules = []
+            st.session_state.selected_module_keys = []
+            st.session_state.excluded_module_components = []
+            st.session_state.selected_course_bases = []
+            st.session_state.selected_row_ids = []
+            # A removed file means there is nothing left to have
+            # "finished planning" for - without this, a student who had
+            # already finalized once would see the export buttons appear
+            # immediately on their NEXT upload, without re-ticking the
+            # confirmation checkbox (render_export_section()'s own
+            # docstring calls this checkbox a "conscious yes, this is
+            # final" gate - a stale True value defeats that).
+            st.session_state.planning_finalized = False
+            # Force the Zusatzmodule uploader widget below to remount
+            # under a fresh key THIS SAME rerun (see
+            # init_session_state()'s docstring for zusatz_uploader_
+            # version) - otherwise it would still be holding its
+            # previously attached file, immediately re-enter the "new
+            # file" branch below (since raw_data_zusatz_file_id was just
+            # cleared above), and repopulate processed_modules_zusatz
+            # right back, silently undermining this "full reset".
+            st.session_state.zusatz_uploader_version += 1
+
+        if st.session_state.get("processed_modules_main"):
+            main_rows = st.session_state.processed_modules_main
+            st.success(
+                t(
+                    "upload.summary",
+                    rows=len(main_rows),
+                    modules=len({_module_group_key(m) for m in main_rows}),
                 )
-                st.session_state.ui_theme = "dark" if dark_mode else "light"
-
-        # Group label above both upload cards (requested directly - the two
-        # cards below used to follow "Darstellung" with no section break at
-        # all, reported as unclear/unintuitive). Plain **bold** text (not a
-        # "#####"-style markdown heading) on purpose: _inject_design_system_
-        # css() only themes h1/h2/h3 (`.stApp h1/h2/h3 { color: var(--zp-
-        # accent); }`, see that function) - h4-h6 fall through to
-        # Streamlit's own default heading color, which doesn't know about
-        # this app's custom dark-mode background and was reported unreadable
-        # there. Bold text inside a plain paragraph inherits the already-
-        # correctly-themed body text color instead (same as the "Lade hier
-        # deinen Stundenplan..." sidebar description right above it), so it
-        # stays readable in both themes without needing a new CSS rule.
-        st.markdown(f"**{t('sidebar.section.uploads')}**")
-
-        with card("sidebar-data", "📚", t("sidebar.section.data")):
-            st.caption(t("sidebar.data_short"))
-            _help_popover(t("sidebar.data_description"))
-
-            # Explicit `key=` (not just relying on Streamlit's auto-generated
-            # widget identity): without it, this uploader lost its already-
-            # attached file - reverting to "no file", which then falsely
-            # triggered the full-reset `else` branch below - the moment
-            # ANOTHER widget elsewhere in the same rerun used a *dynamically
-            # changing* key (e.g. the guided-planning "Alle auswählen" button
-            # bumping its data_editor's key, see _select_all_controls()).
-            # Reproduced live: with both a main and a Zusatzmodule file
-            # loaded, clicking "Alle auswählen" called st.rerun(), and on
-            # that very next run this uploader's auto-generated identity
-            # shifted enough to come back empty, wiping the whole session
-            # even though the user never touched either upload widget. A
-            # stable, explicit key removes that dependency on the rest of
-            # the script's widget layout entirely.
-            uploaded_file = st.file_uploader(
-                t("sidebar.upload_label"),
-                type=["csv", "xlsx", "xls"],
-                help=t("sidebar.upload_help"),
-                key="sidebar_upload_main",
             )
+            if st.session_state.get("processed_modules_zusatz"):
+                zusatz_rows = st.session_state.processed_modules_zusatz
+                st.success(
+                    t(
+                        "upload.summary_zusatz",
+                        rows=len(zusatz_rows),
+                        modules=len({_module_group_key(m) for m in zusatz_rows}),
+                    )
+                )
 
-            if uploaded_file is not None:
-                # Only trigger processing if this is actually a new file.
-                # Streamlit reruns this function on every interaction
-                # (including ones unrelated to the uploader, e.g. toggling a
-                # checkbox elsewhere), and st.file_uploader keeps returning
-                # the same UploadedFile on every rerun as long as the widget
-                # still shows it - so without this guard we'd re-parse the
-                # file (and re-fire the success toast, and reset the
-                # selection) on every single rerun. Compares Streamlit's own
-                # UploadedFile.file_id (a stable per-upload identifier) - an
-                # earlier version compared `uploaded_file.name` against
-                # `str(st.session_state.raw_data)` (the stringified parsed
-                # dataframe's cell *values*), which almost never contains the
-                # filename and so never actually skipped reprocessing.
-                if st.session_state.raw_data_file_id != uploaded_file.file_id:
-                    with st.spinner(t("sidebar.parsing")):
-                        handle_file_upload(uploaded_file)
-            else:
-                # Reset state if the main file is removed. This is a full
-                # reset, including any Zusatzmodule upload below - a
-                # Passerelle student's supplementary modules are only
-                # meaningful in the context of their main MSc schedule, so
-                # "remove the main file" is treated as "start over"
-                # end-to-end, same as before this feature existed.
-                st.session_state.raw_data = None
-                st.session_state.raw_data_file_id = None
-                st.session_state.processed_modules_main = []
-                st.session_state.raw_data_zusatz = None
-                st.session_state.raw_data_zusatz_file_id = None
-                st.session_state.processed_modules_zusatz = []
-                st.session_state.processed_modules = []
-                st.session_state.conflicts = []
-                st.session_state.selected_modules = []
-                st.session_state.selected_module_keys = []
-                st.session_state.excluded_module_components = []
-                st.session_state.selected_course_bases = []
-                st.session_state.selected_row_ids = []
-                # A removed file means there is nothing left to have
-                # "finished planning" for - without this, a student who had
-                # already finalized once would see the export buttons appear
-                # immediately on their NEXT upload, without re-ticking the
-                # confirmation checkbox (render_export_section()'s own
-                # docstring calls this checkbox a "conscious yes, this is
-                # final" gate - a stale True value defeats that).
-                st.session_state.planning_finalized = False
-                # Force the Zusatzmodule uploader widget below to remount
-                # under a fresh key THIS SAME rerun (see
-                # init_session_state()'s docstring for zusatz_uploader_
-                # version) - otherwise it would still be holding its
-                # previously attached file, immediately re-enter the "new
-                # file" branch below (since raw_data_zusatz_file_id was just
-                # cleared above), and repopulate processed_modules_zusatz
-                # right back, silently undermining this "full reset".
-                st.session_state.zusatz_uploader_version += 1
-
-        with card("sidebar-data-zusatz", "🌉", t("sidebar.section.zusatzmodule")):
+        with st.expander(f"🌉 {t('sidebar.section.zusatzmodule')}", expanded=bool(st.session_state.get("processed_modules_zusatz"))):
             st.caption(t("sidebar.zusatzmodule.short"))
-            _help_popover(t("sidebar.zusatzmodule.description"))
+            st.markdown(t("sidebar.zusatzmodule.description"))
 
             uploaded_file_zusatz = st.file_uploader(
                 t("sidebar.zusatzmodule.upload_label"),
                 type=["csv", "xlsx", "xls"],
                 help=t("sidebar.zusatzmodule.upload_help"),
-                key=f"sidebar_upload_zusatz_{st.session_state.zusatz_uploader_version}",
+                key=f"upload_zusatz_{st.session_state.zusatz_uploader_version}",
             )
 
             if uploaded_file_zusatz is not None:
@@ -5596,6 +5602,58 @@ def render_sidebar() -> None:
                     # See the comment at the main-file-removed branch above
                     # for why this reset is needed here too.
                     st.session_state.planning_finalized = False
+
+
+def _sidebar_has_content() -> bool:
+    """
+    True if the sidebar has anything to show at all. Since the course-list
+    uploads moved into the main area (see _render_upload_section()), the
+    sidebar only still hosts the optional theme switcher and, when
+    settings.EXPORT_SECTION_PLACEMENT == "sidebar", the export section.
+    """
+    return bool(settings.SHOW_THEME_SWITCHER or settings.EXPORT_SECTION_PLACEMENT == "sidebar")
+
+
+def render_sidebar() -> None:
+    """
+    Renders the sidebar - but only if it has anything left to show (see
+    _sidebar_has_content()); otherwise it is hidden entirely so visitors are
+    not pointed at an empty panel. Pilot feedback moved the uploads out of
+    here into the main area (see _render_upload_section() and docs/KONZEPT-
+    pilot-feedback-ueberarbeitung.md, F1/F8).
+
+    Remaining content, top to bottom: the appearance toggle (only with
+    settings.SHOW_THEME_SWITCHER) and - only when settings.
+    EXPORT_SECTION_PLACEMENT == "sidebar" (the default "main" renders the
+    export as its own card in main()) - the export section.
+
+    Side effects on st.session_state: ui_theme (from the appearance toggle).
+    """
+    if not _sidebar_has_content():
+        st.markdown(
+            """
+            <style>
+            [data-testid="stSidebar"],
+            [data-testid="stSidebarCollapsedControl"],
+            [data-testid="collapsedControl"] { display: none !important; }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+        return
+
+    with st.sidebar:
+        st.header(t("sidebar.header"))
+
+        if settings.SHOW_THEME_SWITCHER:
+            with card("sidebar-appearance", "🎨", t("sidebar.section.appearance")):
+                dark_mode = st.toggle(
+                    t("sidebar.theme_dark_toggle"),
+                    value=st.session_state.get("ui_theme", "light") == "dark",
+                    key="sidebar_theme_toggle",
+                    help=t("sidebar.theme_help"),
+                )
+                st.session_state.ui_theme = "dark" if dark_mode else "light"
 
         # "main" (default) moves this whole section out of the sidebar
         # into its own visible card in the main area, right after the
@@ -6365,7 +6423,7 @@ def main() -> None:
     if settings.SHOW_FEEDBACK_WIDGET:
         _render_feedback_widget()
 
-    # Render Sidebar
+    # Render Sidebar (hidden entirely when it has nothing left to show)
     render_sidebar()
 
     # Language switch sits top-right next to the title, not in the sidebar
@@ -6384,6 +6442,12 @@ def main() -> None:
     if settings.SHOW_LANGUAGE_SWITCHER:
         with header_col_lang:
             _render_header_language_switcher()
+
+    # "Schritt 1: Kursliste hochladen" - a prominent card right under the
+    # title (pilot feedback: the uploader used to hide in the sidebar). Runs
+    # BEFORE the quickstart expander below, which reads processed_modules to
+    # decide whether to start collapsed.
+    _render_upload_section()
 
     # An st.expander (not card()) specifically so every visitor can collapse
     # this themselves once they've read it, instead of it permanently taking
