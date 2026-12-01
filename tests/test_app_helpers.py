@@ -1208,3 +1208,28 @@ def test_pilot_visibility_settings_control_rendered_widgets(monkeypatch, survey,
         at.toggle(key="sidebar_theme_toggle").set_value(True).run()
         assert not at.exception
         assert at.session_state["ui_theme"] == "dark"
+
+
+# --- _selection_summary (Pilot-Feedback F2) -----------------------------------
+
+def test_selection_summary_counts_modules_sessions_ects_exams_once_per_module():
+    # Two sessions of module A (ECTS must count once), one exam session of B.
+    a1 = make_module(modulname="Alpha", modul_nr="A1", ects=4, datum=date(2026, 9, 14))
+    a2 = make_module(modulname="Alpha", modul_nr="A1", ects=4, datum=date(2026, 9, 21))
+    b = make_module(modulname="Beta", modul_nr="B1", ects=3, ist_pruefung=True, wochentag="dienstag", datum=date(2026, 9, 15))
+    summary = app._selection_summary([a1, a2, b])
+    assert summary["modules"] == 2
+    assert summary["sessions"] == 3
+    assert summary["ects"] == 7
+    assert summary["exams"] == 1
+    assert summary["conflicts"] == 0
+
+
+def test_selection_summary_counts_colliding_course_pairs_not_sessions():
+    a = make_module(modulname="Alpha", modul_nr="A1", kurs_nr="A1-1", datum=date(2026, 9, 14))
+    b = make_module(modulname="Beta", modul_nr="B1", kurs_nr="B1-1", datum=date(2026, 9, 14))
+    assert app._selection_summary([a, b])["conflicts"] == 1
+
+
+def test_selection_summary_empty_selection_is_all_zero():
+    assert app._selection_summary([]) == {"modules": 0, "sessions": 0, "ects": 0, "exams": 0, "conflicts": 0}

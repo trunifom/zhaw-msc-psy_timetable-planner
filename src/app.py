@@ -525,6 +525,29 @@ def _inject_design_system_css() -> None:
             border-bottom: 2px solid var(--zp-accent) !important;
         }}
 
+        /* Keep the main tab strip in view while scrolling (pilot feedback:
+           "Konfliktanalyse versteckt sich ganz oben"). Opaque so content does
+           not show through. */
+        div.st-key-main_tabs [data-baseweb="tab-list"],
+        div.st-key-main_tabs [role="tablist"] {{
+            position: sticky;
+            top: 3.75rem;
+            z-index: 50;
+            background: var(--zp-bg);
+        }}
+        #zp-step3-preview {{ scroll-margin-top: 7rem; }}
+        a.zp-next-link {{
+            display: inline-block;
+            margin: 0.25rem 0 0.5rem 0;
+            padding: 0.45rem 1rem;
+            border-radius: 8px;
+            background: var(--zp-accent);
+            color: #ffffff !important;
+            font-weight: 700;
+            text-decoration: none !important;
+        }}
+        a.zp-next-link:hover {{ filter: brightness(1.12); }}
+
         .stDataFrame, .stDataEditor {{
             border-radius: 12px;
         }}
@@ -3229,6 +3252,100 @@ def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], c
     return _apply_chart_theme(fig), excluded_undated, excluded_pruefungseinsicht
 
 
+def _selection_summary(modules: List[Any]) -> dict[str, int]:
+    """
+    Plain-language numbers for the "what did I just pick?" confirmation
+    (pilot feedback: after step 2 it felt unfinished - "hat es die Module
+    jetzt übernommen?"): number of distinct modules, sessions ("Termine"),
+    ECTS (counted once per module, from its first row that states them),
+    exam sessions, and the number of colliding COURSE PAIRS (not session
+    pairs, which would be a confusingly large number).
+    """
+    ects_by_module: dict[str, float] = {}
+    for module in modules:
+        key = _module_group_key(module)
+        if key not in ects_by_module and getattr(module, "ects", None) is not None:
+            ects_by_module[key] = float(module.ects)
+    return {
+        "modules": len({_module_group_key(m) for m in modules}),
+        "sessions": len(modules),
+        "ects": sum(ects_by_module.values()),
+        "exams": sum(1 for m in modules if getattr(m, "ist_pruefung", False)),
+        "conflicts": len(_conflict_pair_sentences(find_time_conflicts(modules))) if modules else 0,
+    }
+
+
+def _render_selection_summary(selected_modules: List[Any]) -> None:
+    """
+    Visible confirmation under the Schritt-2b selection: a success box with
+    the numbers from _selection_summary() (warning style when course pairs
+    collide), a short toast whenever the set of selected modules changed,
+    and a "Weiter zur Vorschau" link that merely scrolls to Schritt 3 -
+    selection itself is live, there is deliberately no OK button holding it
+    back (a second "committed" state would only diverge from the live one).
+    """
+    if not selected_modules:
+        st.info(t("guided.summary_none"))
+        st.session_state["_last_selection_sig"] = frozenset()
+        return
+
+    summary = _selection_summary(selected_modules)
+    text = t(
+        "guided.summary",
+        modules=summary["modules"],
+        sessions=summary["sessions"],
+        ects=f"{summary['ects']:g}",
+        exams=summary["exams"],
+    )
+    if summary["conflicts"]:
+        st.warning(text + " · " + t("guided.summary_conflicts", count=summary["conflicts"]))
+    else:
+        st.success(text)
+
+    signature = frozenset(_module_group_key(m) for m in selected_modules)
+    previous = st.session_state.get("_last_selection_sig")
+    if previous is not None and previous != signature:
+        st.toast(t("guided.toast_updated", modules=summary["modules"]), icon="✅")
+    st.session_state["_last_selection_sig"] = signature
+
+    st.markdown(
+        f'<a class="zp-next-link" href="#zp-step3-preview">{t("guided.next_to_preview")}</a>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_inline_conflict_card(selected_modules: List[Any]) -> None:
+    """
+    Conflict status right under the timetable preview (pilot feedback: the
+    "Konfliktanalyse" tab was hard to find - "direkt unter dem Stundenplan"
+    please). One status line, the three most affected course pairs in plain
+    language (same sentences as the Konfliktanalyse tab), and a pointer to
+    the tab for the full analysis.
+    """
+    if not selected_modules:
+        return
+    conflicts = find_time_conflicts(selected_modules)
+    if not conflicts:
+        st.success(t("guided.conflicts_inline.none"))
+        return
+    pairs = _conflict_pair_sentences(conflicts)
+    st.error(t("guided.conflicts_inline.found", count=len(pairs)))
+    for pair in pairs[:3]:
+        st.markdown(
+            "- "
+            + t(
+                "conflicts.plain_line_one" if pair["count"] == 1 else "conflicts.plain_line",
+                a=pair["a"],
+                b=pair["b"],
+                count=pair["count"],
+                dates=pair["dates"],
+            )
+        )
+    if len(pairs) > 3:
+        st.caption(t("conflicts.plain_more", count=len(pairs) - 3))
+    st.caption(t("guided.conflicts_inline.more"))
+
+
 def _render_semester_preview_grid(all_modules: List[Any], selected_modules: List[Any]) -> None:
     """
     Render Schritt 3's "preview" section: the semester grid from
@@ -3246,9 +3363,6 @@ def _render_semester_preview_grid(all_modules: List[Any], selected_modules: List
         return
 
     st.plotly_chart(fig, use_container_width=True)
-    selected_conflicts = find_time_conflicts(selected_modules)
-    if selected_conflicts:
-        st.warning(t("guided.step3_preview_conflict_caption", count=len(selected_conflicts)))
     if excluded_undated:
         st.caption(t("guided.step3_preview_excluded_caption", count=excluded_undated))
     if excluded_pruefungseinsicht:
@@ -5387,7 +5501,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
     # actionable hint rather than a speculative code "fix" that cannot
     # actually guarantee correctness against a frontend-side race condition.
     st.caption(t("guided.selection_click_hint"))
-    st.info(t("guided.current_selection", selected=len(selected_modules), filtered=len(filtered)))
+    _render_selection_summary(selected_modules)
     st.session_state.selected_modules = selected_modules
     guided_step2_card.__exit__(None, None, None)
 
@@ -5409,8 +5523,11 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
     # after the card has already been cleanly exited, avoids that.
     _render_selected_items_removal(all_modules, selection_mode)
 
+    # Scroll target of the "Weiter zur Vorschau" link (see _render_selection_summary()).
+    st.markdown('<div id="zp-step3-preview"></div>', unsafe_allow_html=True)
     with card("guided-step3-preview", "🗓️", t("guided.step3_preview_title").strip("*")):
         _render_semester_preview_grid(all_modules, selected_modules)
+        _render_inline_conflict_card(selected_modules)
 
     return selected_modules
 
