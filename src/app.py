@@ -431,6 +431,12 @@ def _inject_design_system_css() -> None:
         input::placeholder, textarea::placeholder {{
             color: var(--zp-text-muted) !important;
         }}
+        /* The select/multiselect's own (tiny, empty) text input sits ON TOP of
+           the first chip; with the opaque input background above it hid the
+           first ~18px of that chip ("ruppe A" instead of "Gruppe A"). */
+        [data-baseweb="select"] input {{
+            background: transparent !important;
+        }}
         [data-baseweb="popover"], [data-baseweb="menu"] {{
             background: var(--zp-surface) !important;
         }}
@@ -1202,6 +1208,7 @@ def _recompute_combined_modules() -> None:
         list(st.session_state.get("processed_modules_main") or [])
         + list(st.session_state.get("processed_modules_zusatz") or [])
     )
+    st.session_state.variant_overrides = _family_variant_overrides(st.session_state.processed_modules)
     st.session_state.conflicts = find_time_conflicts(st.session_state.processed_modules)
 
 
@@ -2176,41 +2183,65 @@ def _split_course_variant(course_name: str) -> tuple[str, str, bool]:
     # "Prüfung" ("pruefung"/"prufung"/"pruefung"); listed once each (an
     # earlier version listed "uef" twice, a harmless but confusing copy-paste
     # duplicate - removed here).
-    exam_pattern = r"\s*[/\-]\s*pr(?:u|ue|uef|uf|ü)fung\s*$"
+    # "Nachweis" (FS27: "F13-1 ... / Nachweis") is an exam-like assessment
+    # date and is treated like "Prüfung".
+    exam_pattern = r"\s*[/\-]\s*(?:pr(?:u|ue|uef|uf|ü)fung|(?:leistungs)?nachweis)\s*$"
     if re.search(exam_pattern, name, flags=re.IGNORECASE):
         is_exam = True
         variant_parts.append("PRUEFUNG")
         name = re.sub(exam_pattern, "", name, flags=re.IGNORECASE).strip()
 
-    variant_pattern = (
-        r"\s*[/\-]\s*("
+    # Recognized group/run markers. "Teilklasse" (A11-6) is the same idea as
+    # "Halbklasse", "Gr." (A11-3/-4 "Supervision Gr. A", AFK "GR. A") the same
+    # as "Gruppe" - and is normalized to it below so the same group reads the
+    # same in every component.
+    variant_core = (
         r"ganzklasse|"
-        r"halbklasse\s+\d+|"
-        r"gruppe\s+[a-z0-9][a-z0-9\s&+\-]*|"
+        r"(?:halb|teil)klasse\s+\d+|"
+        r"(?:gruppen?\s+|gr\.\s*)[a-z0-9][a-z0-9\s&+\-]*|"
         r"tk\d+\s+gruppe\s+[a-z](?:\s*&\s*gruppe\s*[a-z])?|"
         r"durchf(?:u|ue|ü)hrung\s*\d+"
-        r")\s*$"
     )
+    # Separator may be "/", "-", ":" or "_" (FS27: "Suchtberatung: GANZKLASSE",
+    # "... Erwachsene _ Gruppe D").
+    variant_pattern = r"\s*[/\-:_]\s*(" + variant_core + r")\s*$"
     # Real-data case (ZHAW MSc "DIG1-2"): "... Digitalisierung Gruppe A" -
-    # the group label follows the title with a plain space, no "/" or "-".
+    # the group label follows the title with a plain space, no separator.
     # Deliberately narrow (single letter or 1-2 digit number at the very end
     # of the title) so that ordinary titles that merely contain the word
     # "Gruppe" (e.g. "Gruppe der Primaten") are never cut apart.
-    space_variant_pattern = r"\s+((?:gruppe|halbklasse)\s+(?:[a-z]|\d{1,2}))\s*$"
+    space_variant_pattern = r"\s+((?:gruppen?\s+|gr\.\s*|halbklasse\s+|teilklasse\s+)(?:[a-z]|\d{1,2})|ganzklasse)\s*$"
+    # A trailing parenthetical only ANNOTATES a group ("Gruppe A (AAI)",
+    # "Halbklasse 1 (Präsentation Nachweise)"): look through it, so the row
+    # still belongs to that group. Parentheses after anything else stay part
+    # of the title ("Kolloquium (ohne Nachweis)").
+    paren_tail = r"\s*\([^()]{1,60}\)\s*$"
+
+    def _find_variant(text: str):
+        for pattern in (variant_pattern, space_variant_pattern):
+            found = re.search(pattern, text, flags=re.IGNORECASE)
+            if found:
+                return pattern, found, text
+        if re.search(paren_tail, text):
+            inner = re.sub(paren_tail, "", text, count=1)
+            for pattern in (variant_pattern, space_variant_pattern):
+                found = re.search(pattern, inner, flags=re.IGNORECASE)
+                if found:
+                    return pattern, found, inner
+        return None
+
     while True:
-        active_pattern = variant_pattern
-        match = re.search(active_pattern, name, flags=re.IGNORECASE)
-        if not match:
-            active_pattern = space_variant_pattern
-            match = re.search(active_pattern, name, flags=re.IGNORECASE)
-        if not match:
+        hit = _find_variant(name)
+        if hit is None:
             break
-        variant_text = match.group(1).strip()
+        active_pattern, match, source_text = hit
+        variant_text = re.sub(r"\s+", " ", match.group(1).strip().upper())
+        variant_text = re.sub(r"^(?:GR\.\s*|GRUPPEN\s+)", "GRUPPE ", variant_text)
         # Insert at the front: suffixes are discovered right-to-left (each
         # loop iteration strips the current rightmost suffix), but should be
         # displayed in their original left-to-right order.
-        variant_parts.insert(0, variant_text.upper())
-        name = re.sub(active_pattern, "", name, count=1, flags=re.IGNORECASE).strip()
+        variant_parts.insert(0, variant_text)
+        name = re.sub(active_pattern, "", source_text, count=1, flags=re.IGNORECASE).strip()
 
     base = name.strip("-/ ") or raw
     variant = " | ".join(variant_parts)
@@ -2264,73 +2295,232 @@ def _module_group_key(module: Any) -> str:
 
 def _module_group_display(module_key: str, modules: List[Any]) -> str:
     """Human-readable group label for module-level selection: just the base
-    course title for name-derived (BASIS::) keys, or "<Modul-Nr> - <base
-    title>" when a real module number is available, so the number stays
-    visible for students cross-referencing the official course catalog."""
+    course title for name-derived (BASIS::) keys, or "<Modul-Nr> - <titles>"
+    when a real module number is available, so the number stays visible for
+    students cross-referencing the official course catalog. A module has no
+    title of its own in the export, only its courses do: one course ->
+    its title (code not repeated); several -> their titles side by side, so
+    "A11" no longer looks like it IS "Beratung bei problematischem
+    Medienumgang"."""
     if module_key.startswith("BASIS::"):
         base, _, _ = _split_course_variant(modules[0].modulname)
         return base
-    base, _, _ = _split_course_variant(modules[0].modulname)
-    return f"{module_key} - {base}"
+    by_course: dict[str, list[str]] = {}
+    for module in modules:
+        base = _split_course_variant(module.modulname)[0]
+        by_course.setdefault(_module_course_family_key(module), []).append(base)
+    titles = []
+    for course_key in sorted(by_course):
+        bases = by_course[course_key]
+        shortest = min(bases, key=len)
+        # parallel offerings ("Kolloquium Allgemein", "Kolloquium Institut ...")
+        # share a title start: use that instead of one arbitrary row's title
+        common: list[str] = []
+        for tokens in zip(*[b.split() for b in set(bases)]):
+            if len(set(tokens)) != 1:
+                break
+            common.append(tokens[0])
+        title = " ".join(common) if len(set(bases)) > 1 and len(common) >= 2 else shortest
+        titles.append(_strip_code_prefix(title, course_key).strip(" -:/"))
+    label = " · ".join(dict.fromkeys(t_ for t_ in titles if t_))
+    return f"{module_key} - {_truncate_text(label, 110)}" if label else module_key
+
+
+# Variant labels that are NOT a choice but sessions every group attends
+# ("STANDARD" = no group suffix, "GANZKLASSE" = the whole class together).
+_COMMON_VARIANTS = ("STANDARD", "GANZKLASSE")
 
 
 def _selectable_group_names(variant_names: list[str]) -> list[str]:
     """
     The variant labels of one course component a student can pick between.
-    "STANDARD" (= no group suffix) is dropped as soon as at least two REAL
-    groups exist next to it - those rows are sessions common to all groups
-    (see render_guided_planning); with fewer real groups nothing is dropped
-    (behaves exactly as before).
+    Common labels (see _COMMON_VARIANTS: no suffix / "Ganzklasse") are
+    dropped as soon as at least two REAL groups exist next to them - those
+    rows are sessions common to all groups (see render_guided_planning). With
+    fewer real groups nothing is dropped (unchanged behaviour), EXCEPT when
+    there is no real group at all: then there is nothing to choose.
     """
-    real = [v for v in variant_names if v != "STANDARD"]
-    return real if len(real) >= 2 and "STANDARD" in variant_names else list(variant_names)
+    real = [v for v in variant_names if v not in _COMMON_VARIANTS]
+    if not real:
+        return []
+    has_common = any(v in _COMMON_VARIANTS for v in variant_names)
+    return real if len(real) >= 2 and has_common else list(variant_names)
+
+
+def _variant_display_name(variant: str) -> str:
+    """Label of a variant in the UI: the technical "STANDARD" becomes plain
+    text, group markers read as words ("Gruppe A" not "GRUPPE A"); labels
+    taken from a title (a lecturer, an institute) keep their own spelling."""
+    if variant == "STANDARD":
+        return t("guided.variant_standard")
+    if variant.isupper() and _variant_dimension(variant) != "GRUPPE" or variant.startswith("GRUPPE "):
+        return variant.title()
+    return variant
+
+
+def _variant_dimension(part: str) -> str:
+    """Which kind of choice a variant part is ("Durchführung 1/2", "Halbklasse
+    1/2", "Teilklasse 1-3", otherwise a group). Independent kinds can sit in
+    ONE course (FS27 A11-4: Halbklasse x Supervisionsgruppe; HS26 EF12-1:
+    Durchführung x Gruppe) and must be chosen separately."""
+    head = part.upper()
+    for dim in ("HALBKLASSE", "TEILKLASSE"):
+        if head.startswith(dim):
+            return dim
+    if head.startswith("DURCHF"):
+        return "DURCHFÜHRUNG"
+    return "GRUPPE"
+
+
+def _variant_parts(module: Any) -> list[tuple[str, str]]:
+    """The (dimension, value) choices a row belongs to: its variant parts
+    without the exam marker and without "Ganzklasse" (= everybody, so no
+    choice). A row without any part is common to all groups."""
+    parts = [p.strip() for p in _module_variant(module).split(" | ") if p.strip()]
+    return [(_variant_dimension(p), p) for p in parts if p.upper() not in ("PRUEFUNG", "GANZKLASSE")]
+
+
+def _component_group_dimensions(rows: List[Any]) -> dict[str, list[str]]:
+    """Per kind of choice, the values a student can pick between inside one
+    course component - only kinds with at least two values (with one value
+    there is nothing to choose)."""
+    values: dict[str, set[str]] = {}
+    for row in rows:
+        for dim, value in _variant_parts(row):
+            values.setdefault(dim, set()).add(value)
+    return {dim: sorted(vals) for dim, vals in sorted(values.items()) if len(vals) >= 2}
+
+
+def _family_variant_overrides(modules: List[Any]) -> dict[tuple[str, str, str], str]:
+    """
+    Group markers that live in the TITLE but not in the "Gruppe A" vocabulary
+    of _split_course_variant (real FS27 cases): "ZRM-Grundkurs ... (Tamara
+    Schneider)" / "(Maike Vogel)", "Forschungsplanung - Qualitativ (Mugier)"
+    / "- Quantitativ (Ulrich)", "Kolloquium Institut für Mental Health" ...
+    Without this every such parallel offering is bundled into one
+    "STANDARD" variant and the student gets ALL of them.
+
+    Per course (Kurs-Nr): the non-exam rows WITHOUT a recognized marker are
+    compared with all rows' titles; what follows the common title prefix
+    (whole words) becomes the row's variant label. Only applied when at least
+    TWO different labels exist - a single extra title ("... - Fragestunde
+    freiwillig") is just an extra session, not a group choice. Returns
+    {(Modul-Nr, Kurs-Nr, modulname): label}.
+    """
+    by_course: dict[tuple[str, str, bool], list[Any]] = {}
+    for module in modules:
+        identity = _course_identity(module)
+        if identity[1] and not _is_exam_row(module):
+            by_course.setdefault(identity, []).append(module)
+
+    paren_end = re.compile(r"\s*\([^()]*\)\s*$")
+    overrides: dict[tuple[str, str, str], str] = {}
+    for rows in by_course.values():
+        split = {m.modulname: _split_course_variant(m.modulname) for m in rows}
+        bases = {base for base, _, _ in split.values()}
+        plain_bases = sorted({base for base, variant, _ in split.values() if not variant})
+        if len(bases) < 2 or not plain_bases:
+            continue
+        prefix: list[str] = []
+        for tokens in zip(*[b.split() for b in bases]):
+            if len(set(tokens)) != 1:
+                break
+            prefix.append(tokens[0])
+        prefix_text = " ".join(prefix)
+        if len(prefix) < 2 or len(prefix_text) < 0.4 * min(len(b) for b in bases):
+            continue
+        labels = {base: base[len(prefix_text):].strip(" -/:_") for base in plain_bases}
+        # A parenthetical every labelled title ends with ("(ohne Nachweis)")
+        # is a shared annotation, not part of the group name.
+        tails = {paren_end.search(v).group(0).strip() for v in labels.values() if v and paren_end.search(v)}
+        if len(tails) == 1 and all(v.endswith(next(iter(tails))) for v in labels.values() if v):
+            tail = next(iter(tails))
+            labels = {k: (v[: -len(tail)].strip(" -/:_") if v else v) for k, v in labels.items()}
+        distinct = {v for v in labels.values() if v}
+        if len(distinct) < 2 or any(len(v) > 60 for v in distinct):
+            continue
+        for module in rows:
+            base, variant, _ = split[module.modulname]
+            if variant or not labels.get(base):
+                continue
+            label = labels[base].strip()
+            if label.startswith("(") and label.endswith(")") and label.count("(") == 1:
+                label = label[1:-1].strip()  # "(Maike Vogel)" -> "Maike Vogel"; "Qualitativ (Mugier)" stays
+            overrides[(str(module.modul_nr or ""), str(module.kurs_nr or ""), module.modulname)] = label
+    return overrides
+
+
+def _module_variant(module: Any) -> str:
+    """Variant label of one row ("" = none): the title marker of
+    _split_course_variant(), or the family-level label of
+    _family_variant_overrides() computed for the current upload."""
+    _, variant, _ = _split_course_variant(module.modulname)
+    if variant:
+        return variant
+    overrides = st.session_state.get("variant_overrides") or {}
+    return overrides.get(
+        (str(getattr(module, "modul_nr", "") or ""), str(getattr(module, "kurs_nr", "") or ""), module.modulname), ""
+    )
 
 
 def _module_variant_label(module: Any) -> str:
     """Return the normalized variant label used to decide, within one course
     family (see _module_course_family_key), whether rows are interchangeable
     alternatives. "STANDARD" is used as the label when a row has no
-    recognizable variant suffix at all (see render_guided_planning: a family
-    with only one distinct variant label - including the "STANDARD" case -
-    is treated as mandatory/auto-included, whereas 2+ distinct labels mean
-    the student must actively choose one, e.g. Gruppe A vs. Gruppe B)."""
-    _, variant, _ = _split_course_variant(module.modulname)
-    return variant or "STANDARD"
+    recognizable variant at all (see render_guided_planning: a family with
+    only one distinct variant label - including the "STANDARD" case - is
+    treated as mandatory/auto-included, whereas 2+ distinct labels mean the
+    student must actively choose one, e.g. Gruppe A vs. Gruppe B)."""
+    return _module_variant(module) or "STANDARD"
+
+
+def _strip_code_prefix(title: str, code: str) -> str:
+    """Remove a leading course/module code from a title ("A11-1 Beratung" ->
+    "Beratung", also for "AS 2-1" vs. code "AS2-1") - the code is shown
+    separately, repeating it reads as a duplicate."""
+    chars = [re.escape(ch) for ch in str(code) if ch not in " -"]
+    if not chars:
+        return title
+    pattern = r"^\s*" + r"[\s\-]*".join(chars) + r"[\s:.\-–]*"
+    stripped = re.sub(pattern, "", title, count=1, flags=re.IGNORECASE).strip()
+    # The export sometimes carries another course's code in the title (FS27:
+    # Kurs-Nr EF11-2 titled "EF11-1 Erziehungs- ..."): drop any code-shaped start.
+    stripped = re.sub(r"^[A-Za-z]{1,6}\s?\d+-\d+[\s:.\-–]+", "", stripped, count=1).strip()
+    return stripped or title
 
 
 def _component_display_label(fam_key: str, fam_items: List[Any], max_len: int = 60) -> str:
     """
     Human-readable name of one course component inside a module, e.g.
-    "A11-3 · Onlineberatung" (Kurs-Nr + base title without any group suffix)
-    instead of the bare internal family key ("A11-3", or "BASIS::..." when
-    the source has no Kurs-Nr). Used for the component checkbox and the
-    component table so every component reads the same way.
+    "A11-3 · Digitale Beratungsmethoden" (Kurs-Nr + the shortest base title
+    of its rows, i.e. without group/"Supervision" additions, without the
+    Kurs-Nr repeated) instead of the bare internal family key ("A11-3", or
+    "BASIS::..." when the source has no Kurs-Nr). Used for the component
+    checkbox and the component table so every component reads the same way.
     """
-    base = _truncate_text(_split_course_variant(fam_items[0].modulname)[0] if fam_items else "", max_len)
+    bases = [_split_course_variant(m.modulname)[0] for m in fam_items]
+    base = min(bases, key=len) if bases else ""
     if str(fam_key).startswith("BASIS::"):
-        return base or str(fam_key)[len("BASIS::"):]
+        return _truncate_text(base, max_len) or str(fam_key)[len("BASIS::"):]
+    base = _truncate_text(_strip_code_prefix(base, fam_key), max_len)
     return f"{fam_key} · {base}" if base else str(fam_key)
 
 
-def _component_selected_rows(variants: dict[str, list[Any]], included: bool, chosen_groups: list[str]) -> list[Any]:
+def _component_selected_rows(rows: List[Any], included: bool, chosen_by_dim: dict[str, list[str]]) -> list[Any]:
     """
     Session rows one course component contributes to the selection (pure
-    helper, unit-tested): nothing when the component is excluded; all rows
-    when it has a single variant; otherwise the rows of every chosen group
-    plus the "common" rows (STANDARD rows next to >= 2 real groups, see
-    _selectable_group_names), which belong to every group.
+    helper, unit-tested): nothing when the component is excluded; otherwise
+    every row whose group choices are all among the chosen ones. A row
+    without a group part (common session, "Ganzklasse") is always kept, and
+    a kind of choice that was not offered (fewer than two values) never
+    filters.
     """
     if not included:
         return []
-    variant_names = sorted(variants)
-    if len(variant_names) == 1:
-        return list(variants[variant_names[0]])
-    group_names = _selectable_group_names(variant_names)
     return [
         row
-        for name in variant_names
-        if name in chosen_groups or name not in group_names
-        for row in variants[name]
+        for row in rows
+        if all(value in chosen_by_dim.get(dim, [value]) for dim, value in _variant_parts(row))
     ]
 
 
@@ -2573,7 +2763,7 @@ def _course_identity(module: Any) -> tuple[str, str, bool]:
 def _partner_label(module: Any) -> str:
     """Short 'KURS-NR Gruppe A' label for the 'collides with' column."""
     kurs_nr = _course_identity(module)[1] or _split_course_variant(module.modulname)[0]
-    variant = _split_course_variant(module.modulname)[1]
+    variant = _module_variant(module)
     return f"{kurs_nr} {variant.title()}".strip() if variant else kurs_nr
 
 
@@ -2609,10 +2799,15 @@ def _undecided_group_courses(selected_modules: List[Any], all_modules: List[Any]
     selected_ids = {id(m) for m in selected_modules}
     result: list[str] = []
     for identity, variants in sorted(_selected_course_variants(selected_modules, all_modules).items()):
-        group_names = _selectable_group_names(sorted(variants))
-        if len(group_names) < 2 or set(group_names) == {"STANDARD"}:
+        rows = [m for items in variants.values() for m in items]
+        dims = _component_group_dimensions(rows)
+        if not dims:
             continue
-        if all(any(id(m) in selected_ids for m in variants[name]) for name in group_names):
+        if all(
+            any(id(m) in selected_ids and (dim, value) in _variant_parts(m) for m in rows)
+            for dim, values in dims.items()
+            for value in values
+        ):
             result.append(identity[1])
     return result
 
@@ -3478,7 +3673,7 @@ def _short_code_with_group(module: Any) -> str:
     ("DIG1-2 A" for "Gruppe A", "DIG1-2 HK2" for "Halbklasse 2") so that
     parallel groups of one course are distinguishable in the weekly chart."""
     code = _module_short_code(module)
-    variant = _split_course_variant(module.modulname)[1]
+    variant = _module_variant(module)
     if not variant:
         return code
     match = re.match(r"GRUPPE\s+(.+)", variant)
@@ -5154,12 +5349,8 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                 # several groups, the group choice appears underneath as a
                 # refinement, not as a replacement.
                 st.caption(t("guided.components_intro", count=len(families)))
+                fam_state: dict[str, tuple[bool, dict[str, list[str]]]] = {}
                 for fam_key, fam_items in sorted(families.items(), key=lambda pair: pair[0]):
-                    variants: dict[str, list[Any]] = {}
-                    for fam_item in fam_items:
-                        variants.setdefault(_module_variant_label(fam_item), []).append(fam_item)
-
-                    variant_names = sorted(variants.keys())
                     exclusion_key = f"{key}::{fam_key}"
                     # Default is included (opt-out, not opt-in): the common
                     # case of a module with one lecture/seminar component
@@ -5178,50 +5369,64 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                     else:
                         excluded_components.add(exclusion_key)
 
-                    chosen: list[str] = []
-                    group_names = _selectable_group_names(variant_names) if len(variant_names) > 1 else []
-                    if len(variant_names) > 1:
-                        # 2+ variants (e.g. "GRUPPE A/B/C"): the student may
-                        # or may not know their group yet - so ALL groups
-                        # start selected and the student narrows down once
-                        # they know theirs. Sessions of the same course never
-                        # count as conflicts with each other (see scheduler.
-                        # find_time_conflicts), only against OTHER courses.
-                        # Rendered (disabled) even while the component is
-                        # excluded: a widget that is not rendered loses its
-                        # stored value, which would silently reset a group
-                        # choice the moment the student re-includes it. The
-                        # key stays namespaced by module + family key.
+                    # One selector per KIND of choice (Gruppe, Halbklasse,
+                    # Durchführung ...): A11-4 has Halbklasse AND a
+                    # Supervisionsgruppe, EF12-1 a Durchführung AND a Gruppe
+                    # inside it - merging them into one list made no sense.
+                    # Rows without a group part (and "Ganzklasse") are common
+                    # to everybody and never filtered.
+                    dims = _component_group_dimensions(fam_items)
+                    chosen_by_dim: dict[str, list[str]] = {}
+                    if dims:
+                        # 2+ values: the student may or may not know their
+                        # group yet - so ALL start selected and the student
+                        # narrows down once they know theirs. Sessions of
+                        # the same course never count as conflicts with each
+                        # other (see scheduler.find_time_conflicts), only
+                        # against OTHER courses. Rendered (disabled) even
+                        # while the component is excluded: a widget that is
+                        # not rendered loses its stored value, which would
+                        # silently reset a group choice the moment the
+                        # student re-includes it.
                         _indent, group_col = st.columns([1, 14])
                         with group_col:
-                            chosen = st.multiselect(
-                                t("guided.variant_select_label"),
-                                options=group_names,
-                                default=group_names,
-                                key=f"variant_multi::{key}::{fam_key}",
-                                help=t("guided.variant_select_help"),
-                                disabled=not is_included,
-                            )
+                            for dim, dim_values in dims.items():
+                                dim_label_key = {
+                                    "HALBKLASSE": "guided.variant_select_label_halbklasse",
+                                    "TEILKLASSE": "guided.variant_select_label_teilklasse",
+                                    "DURCHFÜHRUNG": "guided.variant_select_label_durchfuehrung",
+                                }.get(dim, "guided.variant_select_label")
+                                chosen_by_dim[dim] = st.multiselect(
+                                    t(dim_label_key),
+                                    options=dim_values,
+                                    default=dim_values,
+                                    format_func=_variant_display_name,
+                                    # single kind: key unchanged from before
+                                    key=f"variant_multi::{key}::{fam_key}" + ("" if len(dims) == 1 else f"::{dim}"),
+                                    help=t("guided.variant_select_help"),
+                                    disabled=not is_included,
+                                )
+                    fam_state[fam_key] = (is_included, chosen_by_dim)
 
-                    component_rows = _component_selected_rows(variants, is_included, chosen)
+                    component_rows = _component_selected_rows(fam_items, is_included, chosen_by_dim)
                     module_selected.extend(component_rows)
 
-                    if is_included and len(variant_names) == 1 and _has_undistinguished_parallel_offerings(variants[variant_names[0]]):
+                    if is_included and not dims and _has_undistinguished_parallel_offerings(fam_items):
                         # Several genuinely parallel offerings (e.g. half-
                         # classes) that the source data only tells apart by
                         # lecturer, not by a "/Gruppe A" title suffix - we
                         # can't know which one the student is in, so this is
                         # only flagged, not changed.
                         ambiguous_parallel_components.append(fam_key)
-                    if is_included and len(variant_names) > 1:
-                        if not chosen:
+                    if is_included and dims:
+                        if any(not chosen_by_dim[dim] for dim in dims):
                             open_choices += 1
-                        elif len(chosen) == len(group_names):
+                        elif all(len(chosen_by_dim[dim]) == len(values) for dim, values in dims.items()):
                             undecided_group_components.append(fam_key)
 
                     if not is_included:
                         component_type = t("guided.component_excluded")
-                    elif len(variant_names) > 1:
+                    elif dims:
                         component_type = t("guided.component_choice")
                     else:
                         component_type = t("guided.component_mandatory")
@@ -5230,14 +5435,25 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                             c("course_component"): _component_display_label(fam_key, fam_items),
                             c("component_type"): component_type,
                             c("selection"): (
-                                ", ".join(chosen) if chosen else t("guided.not_selected")
-                            ) if len(variant_names) > 1 else variant_names[0],
-                            c("variants"): ", ".join(group_names or variant_names),
+                                "; ".join(
+                                    ", ".join(_variant_display_name(v) for v in chosen_by_dim[dim]) or t("guided.not_selected")
+                                    for dim in dims
+                                )
+                                if dims
+                                else "–"
+                            ),
+                            c("variants"): ", ".join(_variant_display_name(v) for values in dims.values() for v in values) or "–",
                         }
                     )
 
                 if include_exams:
-                    module_selected.extend(exam_items)
+                    # An exam follows its course: dropped when the course is
+                    # excluded or the exam belongs to a group the student did
+                    # not pick (FS27 EF11-1: "Durchführung 1 / Prüfung").
+                    for exam_row in exam_items:
+                        included, chosen_for_exam = fam_state.get(_module_course_family_key(exam_row), (True, {}))
+                        if _component_selected_rows([exam_row], included, chosen_for_exam):
+                            module_selected.append(exam_row)
 
                 if family_rows:
                     st.dataframe(pd.DataFrame(family_rows), hide_index=True, width="stretch")

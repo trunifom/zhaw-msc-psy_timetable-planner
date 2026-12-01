@@ -1237,13 +1237,6 @@ def test_selection_summary_empty_selection_is_all_zero():
 
 # --- Komponenten eines Moduls (Pilot-Feedback F9: A11-1/-2 mit Gruppen, A11-3/-4 ohne) ---
 
-def _variants_of(modules):
-    variants = {}
-    for m in modules:
-        variants.setdefault(app._module_variant_label(m), []).append(m)
-    return variants
-
-
 def _a11_like_family(kurs_nr, title, groups):
     """One course component: either a single un-grouped title or one title per group."""
     if not groups:
@@ -1256,33 +1249,123 @@ def _a11_like_family(kurs_nr, title, groups):
 
 def test_component_selected_rows_single_variant_included_or_excluded():
     rows = _a11_like_family("A11-3", "Onlineberatung", [])
-    variants = _variants_of(rows)
-    assert app._component_selected_rows(variants, True, []) == rows
-    assert app._component_selected_rows(variants, False, []) == []
+    assert app._component_selected_rows(rows, True, {}) == rows
+    assert app._component_selected_rows(rows, False, {}) == []
 
 
 def test_component_selected_rows_grouped_component_can_now_be_excluded():
     rows = _a11_like_family("A11-1", "Sucht", ["A", "B"])
-    variants = _variants_of(rows)
     # Excluding a component WITH groups was impossible before F9.
-    assert app._component_selected_rows(variants, False, ["GRUPPE A", "GRUPPE B"]) == []
+    assert app._component_selected_rows(rows, False, {"GRUPPE": ["GRUPPE A", "GRUPPE B"]}) == []
 
 
 def test_component_selected_rows_grouped_component_follows_chosen_groups():
     rows = _a11_like_family("A11-1", "Sucht", ["A", "B"])
-    variants = _variants_of(rows)
-    chosen = [n for n in sorted(variants) if n.endswith("A")]
-    selected = app._component_selected_rows(variants, True, chosen)
+    dims = app._component_group_dimensions(rows)
+    assert dims == {"GRUPPE": ["GRUPPE A", "GRUPPE B"]}
+    selected = app._component_selected_rows(rows, True, {"GRUPPE": ["GRUPPE A"]})
     assert [m.modulname for m in selected] == ["Sucht - Gruppe A"]
 
 
 def test_component_selected_rows_common_rows_belong_to_every_group():
     common = make_module(modulname="Sucht", modul_nr="A11", kurs_nr="A11-1", datum=date(2026, 9, 14))
     groups = _a11_like_family("A11-1", "Sucht", ["A", "B"])
-    variants = _variants_of([common] + groups)
-    group_names = app._selectable_group_names(sorted(variants))
-    selected = app._component_selected_rows(variants, True, [group_names[0]])
+    selected = app._component_selected_rows([common] + groups, True, {"GRUPPE": ["GRUPPE A"]})
     assert common in selected and len(selected) == 2
+
+
+# --- FS27-Sonderfälle (data/real "Vorlesungsdaten MSc FS27", Kurs-Nummern A11-x etc.) ---
+
+@pytest.mark.parametrize(
+    "title, base, variant, is_exam",
+    [
+        # "Gr." is a group, any separator; the group is NOT lost in "Supervision"
+        ("A11-3 Digitale Beratungsmethoden - Supervision Gr. A", "A11-3 Digitale Beratungsmethoden - Supervision", "GRUPPE A", False),
+        ("AFK-1 Masterarbeit Kolloquium Allgemein GR. B (ohne Nachweis)", "AFK-1 Masterarbeit Kolloquium Allgemein", "GRUPPE B", False),
+        # trailing annotation behind a group belongs to the group
+        ("KP13-1 Bindungsdiagnostik / Gruppe C (MCAST)", "KP13-1 Bindungsdiagnostik", "GRUPPE C", False),
+        ("A11-4 Gesundheitscoaching - HALBKLASSE 1 (Präsentation Nachweise)", "A11-4 Gesundheitscoaching", "HALBKLASSE 1", False),
+        # colon / underscore separators, Teilklasse
+        ("A11-6 Suchtberatung: TEILKLASSE 2", "A11-6 Suchtberatung", "TEILKLASSE 2", False),
+        ("A11-6 Suchtberatung: GANZKLASSE", "A11-6 Suchtberatung", "GANZKLASSE", False),
+        ("KP11-1 Klinische Gesprächsführung _ Gruppe D", "KP11-1 Klinische Gesprächsführung", "GRUPPE D", False),
+        # "Nachweis" is an assessment date; "(ohne Nachweis)" is not
+        ("F13-1 Quantitative Methoden 4 / Nachweis", "F13-1 Quantitative Methoden 4", "PRUEFUNG", True),
+        ("AFK-1 Masterarbeit Kolloquium Institut für Mental Health (ohne Nachweis)", "AFK-1 Masterarbeit Kolloquium Institut für Mental Health (ohne Nachweis)", "", False),
+        # "Gruppen C" spelling (HS26 EF12-1), nested in a Durchführung
+        ("Lösungsorientierte Haltung - DURCHFÜHRUNG 1 / Gruppen C", "Lösungsorientierte Haltung", "DURCHFÜHRUNG 1 | GRUPPE C", False),
+    ],
+)
+def test_split_course_variant_fs27_special_cases(title, base, variant, is_exam):
+    assert app._split_course_variant(title) == (base, variant, is_exam)
+
+
+def test_ganzklasse_is_common_not_a_choice():
+    assert app._selectable_group_names(["GANZKLASSE", "HALBKLASSE 1", "HALBKLASSE 2"]) == ["HALBKLASSE 1", "HALBKLASSE 2"]
+    assert app._selectable_group_names(["GANZKLASSE", "STANDARD"]) == []
+
+
+def test_independent_kinds_of_choice_are_separate_dimensions():
+    # A11-4: Halbklasse (2 values) AND Supervisionsgruppe (3 values) in ONE course
+    rows = (
+        [make_module(modulname=f"A11-4 Gesundheitscoaching - HALBKLASSE {n}", modul_nr="A11", kurs_nr="A11-4") for n in (1, 2)]
+        + [make_module(modulname=f"A11-4 Gesundheitscoaching - Supervision Gr. {g}", modul_nr="A11", kurs_nr="A11-4") for g in "ABC"]
+        + [make_module(modulname="A11-4 Gesundheitscoaching - GANZKLASSE", modul_nr="A11", kurs_nr="A11-4")]
+    )
+    dims = app._component_group_dimensions(rows)
+    assert dims == {"GRUPPE": ["GRUPPE A", "GRUPPE B", "GRUPPE C"], "HALBKLASSE": ["HALBKLASSE 1", "HALBKLASSE 2"]}
+    chosen = {"GRUPPE": ["GRUPPE B"], "HALBKLASSE": ["HALBKLASSE 2"]}
+    names = [m.modulname for m in app._component_selected_rows(rows, True, chosen)]
+    assert sorted(names) == sorted(
+        ["A11-4 Gesundheitscoaching - HALBKLASSE 2", "A11-4 Gesundheitscoaching - Supervision Gr. B", "A11-4 Gesundheitscoaching - GANZKLASSE"]
+    )
+
+
+def test_nested_durchfuehrung_and_gruppe_select_only_own_rows():
+    # HS26 EF12-1: Durchführung 1/2, plus single sessions per Gruppe inside each
+    rows = [
+        make_module(modulname="Haltung - DURCHFÜHRUNG 1", modul_nr="EF12", kurs_nr="EF12-1"),
+        make_module(modulname="Haltung - DURCHFÜHRUNG 2", modul_nr="EF12", kurs_nr="EF12-1"),
+        make_module(modulname="Haltung - DURCHFÜHRUNG 1 / Gruppen C", modul_nr="EF12", kurs_nr="EF12-1"),
+        make_module(modulname="Haltung - DURCHFÜHRUNG 1 / Gruppen D", modul_nr="EF12", kurs_nr="EF12-1"),
+        make_module(modulname="Haltung - DURCHFÜHRUNG 2 / Gruppen A", modul_nr="EF12", kurs_nr="EF12-1"),
+    ]
+    chosen = {"DURCHFÜHRUNG": ["DURCHFÜHRUNG 1"], "GRUPPE": ["GRUPPE C"]}
+    names = [m.modulname for m in app._component_selected_rows(rows, True, chosen)]
+    assert names == ["Haltung - DURCHFÜHRUNG 1", "Haltung - DURCHFÜHRUNG 1 / Gruppen C"]
+
+
+def test_family_variant_overrides_name_parallel_offerings_by_title():
+    # A11-7 style: a common block plus parallel runs named by lecturer
+    def mk(title):
+        return make_module(modulname=title, modul_nr="A11", kurs_nr="A11-7")
+
+    rows = [
+        mk("A11-7 ZRM-Grundkurs: Theorie und Praxis"),
+        mk("A11-7 ZRM-Grundkurs: Theorie und Praxis (Maike Vogel)"),
+        mk("A11-7 ZRM-Grundkurs: Theorie und Praxis (Thomas Dyllick)"),
+    ]
+    overrides = app._family_variant_overrides(rows)
+    assert sorted(overrides.values()) == ["Maike Vogel", "Thomas Dyllick"]
+    # a single extra title is just an extra session, not a group
+    one_extra = [mk("A11-2 Beratung"), mk("A11-2 Beratung - Fragestunde freiwillig")]
+    assert app._family_variant_overrides(one_extra) == {}
+
+
+def test_nachweis_flag_and_title_mark_an_exam():
+    assert make_module(modulname="F13-1 Quant 4 / Nachweis").ist_pruefung is True
+    assert make_module(modulname="F13-1 Quant 4", pruefung_flag="Nachweis").ist_pruefung is True
+    assert make_module(modulname="AFK-1 Kolloquium (ohne Nachweis)").ist_pruefung is False
+
+
+def test_module_group_display_does_not_repeat_the_code_and_shows_all_courses():
+    single = [make_module(modulname="AF6-1 Wissenschaftstheorien", modul_nr="AF6", kurs_nr="AF6-1")]
+    assert app._module_group_display("AF6", single) == "AF6 - Wissenschaftstheorien"
+    multi = [
+        make_module(modulname="F13-1 Quantitative Methoden 4", modul_nr="F13", kurs_nr="F13-1"),
+        make_module(modulname="F13-2 Qualitative Methoden 4", modul_nr="F13", kurs_nr="F13-2"),
+    ]
+    assert app._module_group_display("F13", multi) == "F13 - Quantitative Methoden 4 · Qualitative Methoden 4"
 
 
 def test_component_display_label_shows_kurs_nr_and_title_without_group_suffix():
