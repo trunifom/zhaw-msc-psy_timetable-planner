@@ -163,16 +163,40 @@ def test_prepare_timetable_for_export_from_modules():
     m = make_module(modulname="Kurs A", datum=date(2026, 9, 16), modul_nr="X1")
     df = prepare_timetable_for_export([m])
     assert list(df["Modul"]) == ["Kurs A"]
-    assert list(df["Datum"]) == ["2026-09-16"]
+    assert list(df["Datum"]) == [date(2026, 9, 16)]
     assert list(df["Modul-Nr"]) == ["X1"]
+
+
+def test_prepare_timetable_for_export_is_chronological_with_undated_last():
+    late = make_module(modulname="Zeta", datum=date(2026, 10, 5))
+    undated = make_module(modulname="Alpha", datum=None)
+    early = make_module(modulname="Beta", datum=date(2026, 9, 14))
+    df = prepare_timetable_for_export([late, undated, early])
+    assert list(df["Modul"]) == ["Beta", "Zeta", "Alpha"]
+    assert list(df.columns[:5]) == ["Datum", "Tag", "KW", "Von", "Bis"]
+
+
+def test_excel_export_has_real_dates_and_second_sheet_by_module():
+    from openpyxl import load_workbook
+
+    a = make_module(modulname="Zeta", datum=date(2026, 9, 14))
+    b = make_module(modulname="Alpha", datum=date(2026, 9, 21))
+    xlsx = generate_excel_download(prepare_timetable_for_export([a, b]))
+    wb = load_workbook(io.BytesIO(xlsx))
+    assert wb.sheetnames == ["Stundenplan", "Nach Modul"]
+    ws = wb["Stundenplan"]
+    assert ws["A2"].value.date() == date(2026, 9, 14)  # real date, not text
+    assert ws["F2"].value == "Zeta" and ws["F3"].value == "Alpha"
+    assert wb["Nach Modul"]["F2"].value == "Alpha"
+    assert ws.freeze_panes == "A2"
 
 
 # --- Zusatzmodule / Passerelle export tagging --------------------------------
 # See docs/planung/KONZEPT-passerelle-zusatzmodule.md section 4.5.
 
 def test_prepare_timetable_for_export_quelle_column_marks_zusatzmodul():
-    main = make_module(modulname="MSc-Modul", ist_zusatzmodul=False)
-    zusatz = make_module(modulname="BSc-Zusatzmodul", ist_zusatzmodul=True)
+    main = make_module(modulname="A MSc-Modul", ist_zusatzmodul=False)
+    zusatz = make_module(modulname="B BSc-Zusatzmodul", ist_zusatzmodul=True)
     df = prepare_timetable_for_export([main, zusatz])
     assert list(df["Quelle"]) == ["Hauptliste", "Zusatzmodul"]
 

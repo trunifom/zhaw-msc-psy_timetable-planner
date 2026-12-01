@@ -220,25 +220,35 @@ def prepare_timetable_for_export(schedule_data: Iterable) -> pd.DataFrame:
     so any object with that method works) or plain dicts, so callers that
     already have a dict-shaped row don't need to wrap it in a ZHAWModule
     just to export it.
+
+    Pilot feedback (2026-12): the sheet is CHRONOLOGICAL (Datum, then
+    start time, then module name; undated rows last) instead of following
+    the order of the student's selection (= grouped by module), and "Datum"/
+    "Von"/"Bis" are real `date`/`time` objects (not text), so Excel itself
+    can sort and filter them. Columns start with what a beginner looks for
+    first (Datum, Tag, Von, Bis, Modul). Plain-dict rows are appended
+    unsorted after the module rows.
     """
-    rows = []
+    module_rows = []
+    dict_rows = []
     for item in schedule_data:
         if hasattr(item, "to_ui_dict"):
             datum_value = getattr(item, "datum", None)
-            rows.append(
+            module_rows.append(
                 {
+                    "Datum": datum_value,
+                    "Tag": getattr(item.wochentag, "value", item.wochentag).capitalize(),
+                    "KW": datum_value.isocalendar()[1] if datum_value else None,
+                    "Von": item.startzeit,
+                    "Bis": item.endzeit,
+                    "Modul": item.modulname,
+                    "Raum": item.raum,
+                    "Dozent:in": item.dozierende,
+                    "Prüfung": "Ja" if getattr(item, "ist_pruefung", False) else "Nein",
+                    "ECTS": item.ects,
+                    "Typ": item.modultyp,
                     "Modul-Nr": getattr(item, "modul_nr", None) or "",
                     "Kurs-Nr": getattr(item, "kurs_nr", None) or "",
-                    "Modul": item.modulname,
-                    "Tag": getattr(item.wochentag, "value", item.wochentag).capitalize(),
-                    "Datum": datum_value.strftime("%Y-%m-%d") if datum_value else "",
-                    "Von": item.startzeit.strftime("%H:%M"),
-                    "Bis": item.endzeit.strftime("%H:%M"),
-                    "ECTS": item.ects,
-                    "Pruefung": "Ja" if getattr(item, "ist_pruefung", False) else "Nein",
-                    "Typ": item.modultyp,
-                    "Dozent:in": item.dozierende,
-                    "Raum": item.raum,
                     # Hardcoded German like every other column here, since
                     # this file has no i18n dependency at all (unlike
                     # app.py's in-UI tables via t()/c()).
@@ -246,72 +256,125 @@ def prepare_timetable_for_export(schedule_data: Iterable) -> pd.DataFrame:
                 }
             )
         elif isinstance(item, dict):
-            rows.append(item)
+            dict_rows.append(item)
 
-    df = pd.DataFrame(rows)
+    # Chronological; rows without a date go last (date.max), ties by time/name.
+    module_rows.sort(
+        key=lambda r: (
+            r["Datum"] is None,
+            r["Datum"] or date.max,
+            r["Von"] or time.min,
+            str(r["Modul"]).lower(),
+        )
+    )
+
+    df = pd.DataFrame(module_rows + dict_rows)
     if df.empty:
         return df
 
     preferred_order = [
-        "Modul-Nr",
-        "Kurs-Nr",
-        "Modul",
-        "Tag",
         "Datum",
+        "Tag",
+        "KW",
         "Von",
         "Bis",
-        "ECTS",
-        "Pruefung",
-        "Typ",
-        "Dozent:in",
+        "Modul",
         "Raum",
+        "Dozent:in",
+        "Prüfung",
+        "ECTS",
+        "Typ",
+        "Modul-Nr",
+        "Kurs-Nr",
         "Quelle",
     ]
     ordered = [col for col in preferred_order if col in df.columns]
     remaining = [col for col in df.columns if col not in ordered]
     return df[ordered + remaining]
 
+
+def _write_schedule_sheet(writer: Any, df: pd.DataFrame, sheet_name: str) -> None:
+    """
+    Write `df` to `sheet_name` with beginner-friendly formatting: bold,
+    frozen header row, autofilter, date/time number formats, auto-sized
+    columns, and a light tint on exam rows. Only the first 26 columns (A-Z)
+    get width tuning via `chr(64 + idx)` - a real export never has that many.
+    """
+    from openpyxl.styles import Font, PatternFill
+
+    df.to_excel(writer, index=False, sheet_name=sheet_name)
+    worksheet = writer.sheets[sheet_name]
+    if df.empty:
+        return
+
+    worksheet.freeze_panes = "A2"
+    worksheet.auto_filter.ref = worksheet.dimensions
+    for cell in worksheet[1]:
+        cell.font = Font(bold=True)
+
+    exam_fill = PatternFill(start_color="FDE9E7", end_color="FDE9E7", fill_type="solid")
+    exam_col = list(df.columns).index("Prüfung") + 1 if "Prüfung" in df.columns else None
+
+    for idx, col in enumerate(df.columns, start=1):
+        if col == "Datum":
+            number_format, width = "DD.MM.YYYY", 12
+        elif col in ("Von", "Bis"):
+            number_format, width = "HH:MM", 8
+        else:
+            number_format, width = None, None
+        if number_format:
+            for row in worksheet.iter_rows(min_row=2, min_col=idx, max_col=idx):
+                for cell in row:
+                    cell.number_format = number_format
+        if width is None:
+            width = min(max(df[col].astype(str).map(len).max(), len(str(col))) + 2, 80)
+        if idx <= 26:
+            worksheet.column_dimensions[chr(64 + idx)].width = width
+
+    if exam_col:
+        for row in worksheet.iter_rows(min_row=2):
+            if row[exam_col - 1].value == "Ja":
+                for cell in row:
+                    cell.fill = exam_fill
+
+
 def generate_excel_download(df: pd.DataFrame) -> bytes:
     """
     Erzeugt ein Excel-Dokument im Arbeitsspeicher (RAM) für den
     direkten Download in Streamlit, ohne lokale Dateien zu schreiben.
 
-    Column widths are auto-sized to fit their longest value/header (capped
-    at 80 characters so one very long cell can't blow up the whole sheet).
-    Only the first 26 columns (A-Z) get width tuning via `chr(64 + idx)` -
-    a real export never has that many columns, so this simple single-letter
-    mapping is intentionally not extended to double letters (AA, AB, ...).
+    Two sheets: "Stundenplan" (the chronological view, as given in `df`)
+    and "Nach Modul" (same rows grouped by module, then date - the former
+    default view, kept for anyone who prefers it).
     """
     output = io.BytesIO()
     if df is None:
         df = pd.DataFrame()
 
+    by_module = df
+    if not df.empty and "Modul" in df.columns:
+        # Stable: df is already chronological, so sorting by module name
+        # alone keeps each module's rows in date order (undated last).
+        order = sorted(range(len(df)), key=lambda i: str(df.iloc[i]["Modul"]).lower())
+        by_module = df.iloc[order]
+
     # Prefer openpyxl because it is already used by pandas for Excel input,
     # so no extra dependency is pulled in just for writing.
     try:
         with pd.ExcelWriter(output, engine="openpyxl") as writer:
-            df.to_excel(writer, index=False, sheet_name="Stundenplan")
-            worksheet = writer.sheets["Stundenplan"]
-            for idx, col in enumerate(df.columns, start=1):
-                max_len = max(df[col].astype(str).map(len).max() if not df.empty else 0, len(str(col))) + 2
-                col_letter = chr(64 + idx) if idx <= 26 else None
-                if col_letter:
-                    worksheet.column_dimensions[col_letter].width = min(max_len, 80)
+            _write_schedule_sheet(writer, df, "Stundenplan")
+            if not df.empty:
+                _write_schedule_sheet(writer, by_module, "Nach Modul")
     except Exception as e:
-        # This catches failures anywhere in the block above, not just the
-        # column-width tuning - including df.to_excel() itself. Falling
-        # back to a plain, unstyled write is deliberate (a working
-        # spreadsheet with default column widths beats no file at all), but
-        # doing so completely silently would hide a real bug in the primary
-        # path forever - it's worth a log line even though the user still
-        # gets a usable file either way.
+        # A working spreadsheet with default formatting beats no file at
+        # all, but doing this silently would hide a real bug in the primary
+        # path forever - hence the log line.
         logger.warning(f"openpyxl-based Excel export failed, falling back to a plain writer: {e}")
         output = io.BytesIO()
         with pd.ExcelWriter(output) as writer:
             df.to_excel(writer, index=False, sheet_name="Stundenplan")
 
-    processed_data = output.getvalue()
-    return processed_data
+    return output.getvalue()
 
 
 def generate_ics_download(
