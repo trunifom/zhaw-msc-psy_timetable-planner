@@ -1526,6 +1526,20 @@ def _blocking_weekday_keys() -> list[str]:
     return _weekday_keys_in_order()[:5]
 
 
+def _is_regular_module_row(module: Any) -> bool:
+    """A row of a real module (has a Modul-Nr) as opposed to a stand-alone
+    event such as "Diplomfeier Master" (22.09.) or "Studierendenkongress"
+    (FS27 "Spezialtermin" rows have no Modul-Nr)."""
+    return bool(str(getattr(module, "modul_nr", "") or "").strip())
+
+
+def _count_modules(modules: List[Any]) -> int:
+    """Number of modules in `modules` for the "N Module" figures: stand-alone
+    events do not count as modules (unless nothing else is there)."""
+    regular = [m for m in modules if _is_regular_module_row(m)]
+    return len({_module_group_key(m) for m in (regular or modules)})
+
+
 def _semester_date_bounds(modules: List[Any]) -> tuple[date | None, date | None]:
     """Return (earliest, latest) date among all dated schedule rows.
     Used to bound date_input widgets (so students can't pick an absence date
@@ -1533,7 +1547,12 @@ def _semester_date_bounds(modules: List[Any]) -> tuple[date | None, date | None]
     without a concrete date (getattr(m, "datum", None) is None - e.g.
     recurring weekly slots with no fixed calendar date) are ignored; returns
     (None, None) if no row has a date at all."""
-    dates = sorted({m.datum for m in modules if getattr(m, "datum", None) is not None})
+    # Stand-alone events decide nothing about the semester: FS27's "Diplomfeier
+    # Master" on 22.09. made it "22.02.2027 bis 22.09.2027" instead of ending
+    # end of June (date pickers, "available semester data" line).
+    regular = [m for m in modules if _is_regular_module_row(m) and getattr(m, "datum", None) is not None]
+    source = regular or modules
+    dates = sorted({m.datum for m in source if getattr(m, "datum", None) is not None})
     if not dates:
         return (None, None)
     return (dates[0], dates[-1])
@@ -2219,7 +2238,8 @@ def _split_course_variant(course_name: str) -> tuple[str, str, bool]:
     variant_core = (
         r"ganzklasse|"
         r"(?:halb|teil)klasse\s+\d+|"
-        r"(?:gruppen?\s+|gr\.\s*)[a-z0-9][a-z0-9\s&+\-]*|"
+        r"(?:gruppe\s+|gr\.\s*)[a-z0-9][a-z0-9\s&+\-]*|"
+        r"gruppen\s+[a-z0-9](?![a-z0-9])|"  # HS26 "Durchführung 1 / Gruppen C" - single label only, never "Gruppen und Teams"
         r"tk\d+\s+gruppe\s+[a-z](?:\s*&\s*gruppe\s*[a-z])?|"
         r"durchf(?:u|ue|ü)hrung\s*\d+"
     )
@@ -3552,7 +3572,7 @@ def _selection_summary(modules: List[Any]) -> dict[str, int]:
         if key not in ects_by_module and getattr(module, "ects", None) is not None:
             ects_by_module[key] = float(module.ects)
     return {
-        "modules": len({_module_group_key(m) for m in modules}),
+        "modules": _count_modules(modules),
         "sessions": len(modules),
         "ects": sum(ects_by_module.values()),
         "exams": sum(1 for m in modules if getattr(m, "ist_pruefung", False)),
@@ -5967,7 +5987,7 @@ def _render_upload_section() -> None:
                 t(
                     "upload.summary",
                     rows=len(main_rows),
-                    modules=len({_module_group_key(m) for m in main_rows}),
+                    modules=_count_modules(main_rows),
                 )
             )
 
@@ -6015,7 +6035,7 @@ def _render_upload_section() -> None:
                     t(
                         "upload.summary_zusatz",
                         rows=len(zusatz_rows),
-                        modules=len({_module_group_key(m) for m in zusatz_rows}),
+                        modules=_count_modules(zusatz_rows),
                     )
                 )
 

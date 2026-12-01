@@ -1429,3 +1429,22 @@ def test_module_label_does_not_repeat_the_course_code():
 def test_ects_column_hidden_when_file_has_no_ects():
     assert app._ects_column(pd.DataFrame({app.c("ects"): [0, 0]})) is None
     assert app._ects_column(pd.DataFrame({app.c("ects"): [0, 3]})) is not None
+
+
+def test_stand_alone_events_do_not_stretch_semester_or_module_count():
+    regular = [
+        make_module(modulname="AF6-1 Wissenschaftstheorien", modul_nr="AF6", kurs_nr="AF6-1", datum=date(2027, 2, 23)),
+        make_module(modulname="UP2-1 Umwelt", modul_nr="UP2", kurs_nr="UP2-1", datum=date(2027, 6, 9)),
+    ]
+    feier = make_module(modulname="Diplomfeier Master", datum=date(2027, 9, 22))
+    rows = regular + [feier]
+    assert app._semester_date_bounds(rows) == (date(2027, 2, 23), date(2027, 6, 9))
+    assert app._count_modules(rows) == 2
+    # nothing but stand-alone events: they are all there is
+    assert app._semester_date_bounds([feier]) == (date(2027, 9, 22), date(2027, 9, 22))
+    assert app._count_modules([feier]) == 1
+
+
+def test_gruppen_in_ordinary_titles_is_not_cut_off():
+    assert app._split_course_variant("Therapie - Gruppen und Teams")[1] == ""
+    assert app._split_course_variant("Haltung - Durchführung 1 / Gruppen C")[1] == "DURCHFÜHRUNG 1 | GRUPPE C"
