@@ -1,7 +1,7 @@
 # Konzept: Überarbeitung nach Pilot-Feedback (2 Testpersonen)
 
 **Branch:** `feature/pilot-feedback-ueberarbeitung` (von `main` @ `cdaf9342`)
-**Stand:** 2026-12-01 · **Status:** Konzept, noch nichts umgesetzt
+**Stand:** 2026-12-01 · **Status:** umgesetzt auf dem Branch (F1, F2, F4, F5, F7, F8, F9, F10), Re-Test mit den Testpersonen offen
 **Ziel:** Die 10 Rückmeldungen systematisch beheben, **ohne** `main` zu berühren, und vor dem Merge mit
 denselben zwei Testpersonen gegenprüfen.
 

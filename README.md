@@ -48,6 +48,7 @@ Besonders unterstützt werden:
 - **Anwesenheits-Ampel** (🚦, sichtbar im Dashboard und im Konfliktanalyse-Tab): zeigt pro Kurs, wie viel Prozent der Termine mit der aktuellen Auswahl und den Abwesenheits-Regeln realistisch besuchbar sind (rot/orange/grün). Ist die offizielle Mindestanforderung eines Kurses in den Quelldaten bekannt (Spalte "Anwesenheitspflicht"), wird exakt dagegen geprüft; fehlt sie - der heutige Regelfall - dient die ZHAW-übliche Orientierung (mind. 50 %, teils 80 % oder 100 %) als Näherung. Die Ampel berücksichtigt sowohl erkannte Terminkollisionen als auch aktive Abwesenheits-Regeln, keine offizielle Anwesenheitskontrolle.
 - Design-System (durchgängig auf allen Tabs plus Sidebar; Light/Dark-Umschalter bei Bedarf in den Einstellungen aktivierbar):
 	- einheitliche Karten-Sektionen (Icon + Titel + Trennlinie) statt reiner Whitespace-Trennung
+	- **Pilot-Feedback-Runde 2026-12** (Upload im Hauptbereich, Auswahl-Zusammenfassung, Konflikt-Karte unter der Vorschau, einheitliche Modul-Bestandteile, Tagesansicht im Wochenplan, chronologischer Excel-Export, strukturierte Hilfetexte): siehe [docs/KONZEPT-pilot-feedback-ueberarbeitung.md](docs/KONZEPT-pilot-feedback-ueberarbeitung.md)
 	- konsistente Semantikfarben (Erfolg/Warnung/Kritisch/Info) über die ganze App, sowohl als Badges/Zeilenfärbung in Tabellen als auch in Charts
 	- Tabellen mit typisierten Spalten (`st.column_config`): formatierte Datum-/Zeit-/Zahlenspalten statt Rohstrings, Status-Spalten farbcodiert, Überlappungs-/Risikowerte als sequenzieller Rot-Verlauf (abhängigkeitsfrei implementiert, siehe Troubleshooting)
 	- **ZHAW Corporate Design**: Titel/Akzentfarbe (aktiver Tab, Steuerelemente) und die Standard-Diagrammpalette nutzen offizielle ZHAW-CI-Farben statt generischer Plotly-/UI-Töne, Schriftfamilie orientiert sich an der ZHAW-Hausschrift (Helvetica-Neue-Fallback-Stack, lizenzbedingt keine echte Einbindung möglich). Details und die Gründe hinter der konkreten Farbauswahl siehe die Kommentare über `THEME_TOKENS`/`CHART_PALETTES_LIGHT`/`CHART_PALETTES_DARK` in `src/app.py`
@@ -114,23 +115,22 @@ streamlit run src/app.py
 
 ## Bedienung (empfohlener Ablauf)
 
-1. Datei hochladen (CSV/XLS/XLSX)
-2. Im Tab "Geführte Planung" Filter setzen und Module/Kurse wählen
-3. Im Tab "Dashboard" Semesterüberblick prüfen
-4. Im Tab "Wochenplan" Verteilung pro Tag prüfen
-5. Im Tab "Konfliktanalyse" Kollisionen auflösen
-6. Export am Ende freischalten und als XLSX/ICS herunterladen
+1. Kursliste (CSV/XLS/XLSX) in der Karte **"Schritt 1: Kursliste hochladen"** direkt unter dem Titel hineinziehen oder auswählen
+2. Im Tab "Geführte Planung" Verfügbarkeit angeben (2a, optional) und Module/Kurse wählen (2b) - eine Zusammenfassung ("N Module übernommen · M Termine · X ECTS") bestätigt die Auswahl
+3. Unter "Schritt 3" die Vorschau prüfen; direkt darunter steht der Konfliktstatus (Details im Tab "Konfliktanalyse", die Tableiste bleibt beim Scrollen sichtbar)
+4. Im Tab "Dashboard" Semesterüberblick, im Tab "Wochenplan" die Verteilung pro Tag prüfen
+5. Export am Ende freischalten und als XLSX/ICS herunterladen (die Excel-Datei ist chronologisch sortiert, mit echten Datums-/Zeitwerten; zweites Blatt "Nach Modul")
 
 Die drei Auswahltabellen in Schritt 2 (Modulbasiert/Nach Kursname/"Alle Termine darstellen") nutzen eine native Zeilenauswahl (`st.dataframe` mit `on_select`/`selection_mode`, seit Streamlit 1.35) statt der früheren Checkbox-Spalte, deren Klick-Erkennung per Playwright als zuverlässig defekt bestätigt war (siehe docs/TESTING-README.md für die Vorgeschichte dieses Wechsels). Die neue Zeilenauswahl ist deutlich zuverlässiger, aber nicht hundertprozentig frei von demselben Grundproblem: ein Klick direkt nach dem Ändern eines Filters kann in seltenen Fällen (per Playwright reproduziert) für genau diesen einen Rerun eine veraltete Auswahl melden und dadurch verloren gehen - ein Hinweis unter der Tabelle ("Prüfe nach dem Anklicken kurz die Zahl ... Aktuell ausgewählt") macht das sichtbar, statt dass es unbemerkt bleibt.
 
-Zusätzliche Einstellungen in der Sidebar bzw. im Dashboard:
+Zusätzliche Einstellungen (die Sidebar erscheint nur noch, wenn Umschalter oder Export-Platzierung "sidebar" aktiviert sind) bzw. im Dashboard:
 
 - **Design und Sprache:** Die Umschalter sind für die Testrunde ausgeblendet und lassen sich in [src/app_settings.py](src/app_settings.py) wieder aktivieren. Das Startdesign wird weiterhin über `DEFAULT_THEME` bestimmt.
 - Im Dashboard-Tab hat jedes Diagramm ein einklappbares "🎨 Diagramm-Einstellungen"-Panel: Farbpalette bzw. Farbskala wählen, einzelne Wochentage aus-/einblenden, und je nach Chart zusätzlich Farbmodus oder Ansicht umschalten. Die native Plotly-Werkzeugleiste über jedem Diagramm erlaubt zusätzlich Zoomen, Verschieben und PNG-Export
 
 ## Zusatzmodule für Passerellen-Studierende
 
-Für Studierende, die laut individuellem Studienplan zusätzliche Module aus einem anderen Studiengang/einer anderen Hochschule belegen müssen (z. B. Passerelle: zusätzliche Bachelor-Module), gibt es in der Sidebar unterhalb von "Daten und Sprache" eine eigene, optionale Karte **"🎓 Zusatzmodule"** mit einem zweiten Datei-Upload. Die dort hochgeladene Liste wird automatisch mit der Hauptplanung zu einer gemeinsamen, konfliktgeprüften Liste zusammengeführt:
+Für Studierende, die laut individuellem Studienplan zusätzliche Module aus einem anderen Studiengang/einer anderen Hochschule belegen müssen (z. B. Passerelle: zusätzliche Bachelor-Module), gibt es in der Upload-Karte (Hauptbereich) einen eingeklappten Bereich **"🌉 Zusatzmodule Passerelle (optional)"** mit einem zweiten Datei-Upload. Die dort hochgeladene Liste wird automatisch mit der Hauptplanung zu einer gemeinsamen, konfliktgeprüften Liste zusammengeführt:
 
 - Module aus der Zusatzliste sind in allen Tabellen (geführte Planung, Rohdaten, Wochenplan, Konfliktanalyse) an der Spalte "Quelle" erkennbar - diese zeigt für jede Zeile eindeutig "BSc" (Zusatzliste) oder "MSc" (Hauptliste), nicht nur für Zusatzmodule eine Markierung und sonst eine leere Zelle.
 - Kollisionen zwischen einem Hauptmodul und einem Zusatzmodul werden genau wie Kollisionen innerhalb der Hauptliste erkannt - es gibt keinen separaten Prüfpfad.

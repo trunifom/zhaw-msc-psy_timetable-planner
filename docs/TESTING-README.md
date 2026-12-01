@@ -890,3 +890,18 @@ server keeps old imported modules and reports misleading `ImportError`s.
   commit/PR and reference the bug in the test name or a short comment
   (see "Regression tests worth knowing about" above for the expected
   style) - this list should stay accurate as the project evolves.
+
+
+## Pilot-Feedback-Runde 2026-12: neue Tests
+
+- `tests/test_export.py`: chronologische Sortierung (undatiert zuletzt), echte Datums-/Zeitzellen im Roundtrip,
+  zweites Blatt "Nach Modul", fixierte Kopfzeile.
+- `tests/test_i18n.py`: Hilfe-Popover-Texte dürfen höchstens 90 Tokens lang sein und müssen Absätze/Listen enthalten.
+- `tests/test_app_helpers.py`: `_selection_summary` (Module/Termine/ECTS einmal pro Modul/Prüfungen/Kurspaar-Konflikte),
+  `_component_selected_rows`/`_component_display_label` (A11-artige Mischfälle: Bestandteile mit und ohne Gruppen,
+  Abwählen von Gruppen-Bestandteilen, gemeinsame STANDARD-Zeilen), `_timetable_day_entries`, `_semester_tile_hover`.
+- Manuell per Playwright (hell/dunkel, echte MSc-Datei, mit Passerelle-Zusatzliste): Upload, "Alle auswählen", Tabwechsel,
+  Datei entfernen und erneut hochladen, sticky Tableiste, Scroll-Link, Tagesauswahl.
+  Hinweis: Playwrights `set_input_files` trifft nach dem Entfernen einer Datei ein veraltetes Eingabefeld; für den
+  erneuten Upload den echten Dateidialog (`expect_file_chooser`) verwenden.
+- Die Streamlit-Instanz lädt `src/i18n.py` nicht zuverlässig nach: nach Textänderungen den Server neu starten.
