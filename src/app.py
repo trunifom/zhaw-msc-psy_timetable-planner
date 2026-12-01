@@ -5715,15 +5715,6 @@ def _render_upload_section() -> None:
                     modules=len({_module_group_key(m) for m in main_rows}),
                 )
             )
-            if st.session_state.get("processed_modules_zusatz"):
-                zusatz_rows = st.session_state.processed_modules_zusatz
-                st.success(
-                    t(
-                        "upload.summary_zusatz",
-                        rows=len(zusatz_rows),
-                        modules=len({_module_group_key(m) for m in zusatz_rows}),
-                    )
-                )
 
         with st.expander(f"🌉 {t('sidebar.section.zusatzmodule')}", expanded=bool(st.session_state.get("processed_modules_zusatz"))):
             st.caption(t("sidebar.zusatzmodule.short"))
@@ -5760,6 +5751,18 @@ def _render_upload_section() -> None:
                     # See the comment at the main-file-removed branch above
                     # for why this reset is needed here too.
                     st.session_state.planning_finalized = False
+
+            # Rendered AFTER the Zusatz upload was processed above (not next to
+            # the main summary): otherwise it would lag one rerun behind.
+            if st.session_state.get("processed_modules_zusatz"):
+                zusatz_rows = st.session_state.processed_modules_zusatz
+                st.success(
+                    t(
+                        "upload.summary_zusatz",
+                        rows=len(zusatz_rows),
+                        modules=len({_module_group_key(m) for m in zusatz_rows}),
+                    )
+                )
 
 
 def _sidebar_has_content() -> bool:
