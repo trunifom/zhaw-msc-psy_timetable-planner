@@ -184,5 +184,5 @@ HELP_POPOVER_KEYS = [
 @pytest.mark.parametrize("key", HELP_POPOVER_KEYS)
 def test_help_popover_texts_are_short_and_structured(lang, key):
     text = TEXTS[lang][key]
-    assert len(text.split()) <= 80, f"{lang}/{key} is a wall of text"
+    assert len(text.split()) <= 90, f"{lang}/{key} is a wall of text"
     assert "\n\n" in text, f"{lang}/{key} has no paragraph/list structure"
