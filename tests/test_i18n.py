@@ -162,3 +162,27 @@ def test_get_text_never_echoes_a_key_that_app_py_actually_uses():
                 f"get_text({lang!r}, {key!r}) returned the raw key instead of a translation "
                 "- app.py uses this key, but it resolves to nothing in any language."
             )
+
+
+# --- Hilfe-Popover: keine Textwände (Pilot-Feedback 2026-12) -------------------
+
+# Texte, die in einem "ℹ️ Hilfe"-Popover (app._help_popover) landen. Pilot-
+# testende fanden einen einzigen langen Absatz "erschlagend" - Struktur
+# (Absätze/Stichpunkte) und eine Obergrenze verhindern, dass das wiederkommt.
+HELP_POPOVER_KEYS = [
+    "guided.step3_preview_caption",
+    "guided.module_status_caption",
+    "dashboard.attendance.caption",
+    "conflicts.groups_caption",
+    "sidebar.zusatzmodule.description",
+    "app.purpose_text",
+    "app.quickstart_requirements",
+]
+
+
+@pytest.mark.parametrize("lang", ["de", "en", "fr"])
+@pytest.mark.parametrize("key", HELP_POPOVER_KEYS)
+def test_help_popover_texts_are_short_and_structured(lang, key):
+    text = TEXTS[lang][key]
+    assert len(text.split()) <= 80, f"{lang}/{key} is a wall of text"
+    assert "\n\n" in text, f"{lang}/{key} has no paragraph/list structure"
