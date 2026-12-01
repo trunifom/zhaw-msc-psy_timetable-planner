@@ -1384,6 +1384,9 @@ def _warn_if_rows_dropped(stats: dict) -> None:
     dropped = int(stats.get("dropped_rows", 0) or 0)
     if dropped:
         st.warning(t("upload.rows_dropped", count=dropped))
+    duplicates = int(stats.get("duplicate_rows", 0) or 0)
+    if duplicates:
+        st.caption(t("upload.duplicates_removed", count=duplicates))
 
 
 def _warn_if_dates_missing(modules: List) -> None:
@@ -2095,6 +2098,24 @@ def _module_to_row(module: Any, module_id: int) -> dict:
     }
 
 
+def _lecturer_names(module: Any) -> list[str]:
+    """Individual lecturer names of one row: the export joins several people
+    with "&" or ";" ("Zirkler Michael & Vetter Ariane", "A; B; C")."""
+    raw = str(getattr(module, "dozierende", "") or "").strip()
+    if not raw or raw.upper() == "N/A":
+        return []
+    return [name.strip() for name in re.split(r"\s*[;&]\s*", raw) if name.strip()]
+
+
+def _ects_column(df: pd.DataFrame) -> Any:
+    """Column config of the ECTS column: hidden (None) when the source file
+    carries no ECTS at all (the loader then fills 0 - FS27 has none), so a
+    column of zeros does not claim that every course is worth 0 credits."""
+    if c("ects") in df.columns and (pd.to_numeric(df[c("ects")], errors="coerce").fillna(0) != 0).any():
+        return st.column_config.NumberColumn(c("ects"), width="small")
+    return None
+
+
 def _split_course_variant(course_name: str) -> tuple[str, str, bool]:
     """
     Split a raw course title into (base_title, variant_label, is_exam).
@@ -2524,6 +2545,21 @@ def _component_selected_rows(rows: List[Any], included: bool, chosen_by_dim: dic
     ]
 
 
+def _multi_slot_exam_courses(exam_rows: List[Any]) -> list[str]:
+    """
+    Kurs-Nr of courses with SEVERAL exam rows of the very same title (FS27
+    OEB11-1: six half-day exam slots on three days, A11-5: morning and
+    afternoon). The source does not say whether all of them apply or whether
+    students are assigned ONE slot, so the app keeps them all and only
+    flags it - the student confirms the real slot in the official plan.
+    """
+    counts: dict[tuple[str, str], int] = {}
+    for row in exam_rows:
+        key = (_module_course_family_key(row), row.modulname)
+        counts[key] = counts.get(key, 0) + 1
+    return sorted({fam.replace("BASIS::", "") for (fam, _), n in counts.items() if n >= 2})
+
+
 def _has_undistinguished_parallel_offerings(items: List[Any]) -> bool:
     """
     True if `items` (rows already collapsed to a single _module_variant_label
@@ -2605,7 +2641,9 @@ def _module_label(module: Any) -> str:
     catalog numbers."""
     modul_nr = str(getattr(module, "modul_nr", "") or "").strip()
     kurs_nr = str(getattr(module, "kurs_nr", "") or "").strip()
-    base = str(getattr(module, "modulname", "") or "").strip()
+    # FS27 titles already start with their Kurs-Nr ("A11-1 Beratung ..."):
+    # repeating it gave "A11-1 - A11-1 Beratung ..." in legends and tables.
+    base = _strip_code_prefix(str(getattr(module, "modulname", "") or "").strip(), kurs_nr or modul_nr)
     if modul_nr and kurs_nr:
         return f"{modul_nr} / {kurs_nr} - {base}"
     if modul_nr:
@@ -2638,7 +2676,7 @@ def _module_legend_label(module: Any, max_len: int = 28) -> str:
     - only the on-screen legend/axis text is shortened here."""
     modul_nr = str(getattr(module, "modul_nr", "") or "").strip()
     kurs_nr = str(getattr(module, "kurs_nr", "") or "").strip()
-    base = _truncate_text(getattr(module, "modulname", "") or "", max_len)
+    base = _truncate_text(_strip_code_prefix(str(getattr(module, "modulname", "") or ""), kurs_nr or modul_nr), max_len)
     if kurs_nr and kurs_nr != modul_nr:
         return f"{kurs_nr} - {base}"
     if modul_nr:
@@ -2838,7 +2876,7 @@ def _group_conflict_overview(selected_modules: List[Any], all_modules: List[Any]
             continue
         others = [m for m in selected_modules if _course_identity(m) != identity]
         first = next(iter(variants.values()))[0]
-        course_label = f"{identity[1]} - {_split_course_variant(first.modulname)[0]}"
+        course_label = f"{identity[1]} - {_strip_code_prefix(_split_course_variant(first.modulname)[0], identity[1])}"
         group_names = _selectable_group_names(sorted(variants))
         # Sessions without a group suffix next to real groups are common to
         # all groups: they are part of every group's schedule.
@@ -3537,8 +3575,10 @@ def _render_selection_summary(selected_modules: List[Any]) -> None:
         return
 
     summary = _selection_summary(selected_modules)
+    # The FS27 export has no ECTS column (loader fills 0): "0 ECTS" would be
+    # a false statement, so the figure is left out when nothing is known.
     text = t(
-        "guided.summary",
+        "guided.summary" if summary["ects"] else "guided.summary_no_ects",
         modules=summary["modules"],
         sessions=summary["sessions"],
         ects=f"{summary['ects']:g}",
@@ -4991,13 +5031,9 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
             key="filter_weekdays",
         )
 
-        lecturers = sorted(
-            {
-                str(getattr(m, "dozierende", "N/A"))
-                for m in all_modules
-                if getattr(m, "dozierende", None)
-            }
-        )
+        # One entry per PERSON: rows often list several ("A & B", "A; B; C"),
+        # which made the filter offer unmatchable combinations.
+        lecturers = sorted({name for m in all_modules for name in _lecturer_names(m)})
         selected_lecturers = st.multiselect(
             t("guided.filter.lecturers"),
             options=lecturers,
@@ -5052,7 +5088,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
         if selected_weekdays and day_label not in selected_weekdays:
             continue
 
-        if selected_lecturers and str(module.dozierende) not in selected_lecturers:
+        if selected_lecturers and not set(_lecturer_names(module)) & set(selected_lecturers):
             continue
 
         is_zusatzmodul = getattr(module, "ist_zusatzmodul", False)
@@ -5460,6 +5496,9 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                 st.caption(
                     t("guided.module_caption", exams=len(exam_items), open=open_choices)
                 )
+                multi_slot_exams = _multi_slot_exam_courses(exam_items)
+                if include_exams and multi_slot_exams:
+                    st.caption("ℹ️ " + t("guided.exam_slots_hint", courses=", ".join(multi_slot_exams)))
                 if undecided_group_components:
                     st.caption(
                         "ℹ️ " + t(
@@ -5723,7 +5762,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                 c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
                 c("start"): st.column_config.TimeColumn(c("start"), format="HH:mm", width="small"),
                 c("end"): st.column_config.TimeColumn(c("end"), format="HH:mm", width="small"),
-                c("ects"): st.column_config.NumberColumn(c("ects"), width="small"),
+                c("ects"): _ects_column(df_choice),
             },
         )
 
@@ -6726,7 +6765,7 @@ def render_raw_data() -> None:
                     column_config={
                         c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
                         c("duration_min"): st.column_config.NumberColumn(c("duration_min"), format="%d min"),
-                        c("ects"): st.column_config.NumberColumn(c("ects"), width="small"),
+                        c("ects"): _ects_column(sel_df),
                     },
                 )
 

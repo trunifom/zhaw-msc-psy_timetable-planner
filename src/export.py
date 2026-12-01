@@ -192,7 +192,7 @@ def _event_description(module: Any, has_date: bool) -> str:
 
     if modultyp:
         lines.append(f"Modulart: {modultyp}")
-    if ects is not None:
+    if ects:  # 0 = not stated in the source file (e.g. FS27 has no ECTS column)
         lines.append(f"ECTS: {ects}")
     if attendance is not None:
         lines.append(f"Anwesenheitspflicht: {attendance}%")
@@ -271,6 +271,14 @@ def prepare_timetable_for_export(schedule_data: Iterable) -> pd.DataFrame:
     df = pd.DataFrame(module_rows + dict_rows)
     if df.empty:
         return df
+
+    # Source files without a room column (FS27) leave the placeholder "N/A"
+    # in every row; without ECTS information the loader fills 0. Neither is
+    # information: blank cells / no column instead of 382 x "N/A" and "0".
+    if "Raum" in df.columns:
+        df["Raum"] = df["Raum"].map(lambda v: "" if str(v).strip().upper() == "N/A" else v)
+    if "ECTS" in df.columns and (pd.to_numeric(df["ECTS"], errors="coerce").fillna(0) == 0).all():
+        df = df.drop(columns=["ECTS"])
 
     preferred_order = [
         "Datum",

@@ -1400,3 +1400,32 @@ def test_timetable_day_entries_are_chronological_and_carry_badges():
     assert entries[0]["time"] == "08:15–10:00" and entries[0]["room"] == "HAA 1.01"
     assert any("Konflikt" in b or "Conflict" in b for b in entries[0]["badges"])
     assert any("🔴" in b for b in entries[1]["badges"])
+
+
+# --- FS27: Dozierende, Prüfungs-Zeitfenster, Legende, ECTS ----------------------
+
+def test_lecturer_names_splits_combined_entries():
+    mod = make_module(dozierende="Zirkler Michael & Vetter Ariane; Glatzel Katrin")
+    assert app._lecturer_names(mod) == ["Zirkler Michael", "Vetter Ariane", "Glatzel Katrin"]
+    assert app._lecturer_names(make_module(dozierende="N/A")) == []
+
+
+def test_multi_slot_exam_courses_flags_same_title_exams_only():
+    slots = [
+        make_module(modulname="OEB11-1 Führungspsychologie / Prüfung", modul_nr="OEB11", kurs_nr="OEB11-1", datum=date(2027, 6, d))
+        for d in (16, 17)
+    ]
+    single = [make_module(modulname="F13-2 Quali / Prüfung", modul_nr="F13", kurs_nr="F13-2")]
+    assert app._multi_slot_exam_courses(slots + single) == ["OEB11-1"]
+    assert app._multi_slot_exam_courses(single) == []
+
+
+def test_module_label_does_not_repeat_the_course_code():
+    mod = make_module(modulname="A11-1 Beratung bei Medienumgang", modul_nr="A11", kurs_nr="A11-1")
+    assert app._module_label(mod) == "A11 / A11-1 - Beratung bei Medienumgang"
+    assert app._module_legend_label(mod, 60) == "A11-1 - Beratung bei Medienumgang"
+
+
+def test_ects_column_hidden_when_file_has_no_ects():
+    assert app._ects_column(pd.DataFrame({app.c("ects"): [0, 0]})) is None
+    assert app._ects_column(pd.DataFrame({app.c("ects"): [0, 3]})) is not None

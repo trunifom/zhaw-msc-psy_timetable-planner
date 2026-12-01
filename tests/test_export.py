@@ -269,3 +269,21 @@ def test_dated_event_is_marked_opaque_and_placeholder_is_transparent():
     assert "TRANSP:TRANSPARENT" in placeholder_event
     assert "VALUE=DATE" not in real_event
     assert "VALUE=DATE" in placeholder_event
+
+
+def test_export_blanks_na_room_and_drops_ects_column_without_ects():
+    modules = [make_module(modulname="A Kurs", raum="N/A", ects=0), make_module(modulname="B Kurs", raum="N/A", ects=0)]
+    df = prepare_timetable_for_export(modules)
+    assert "ECTS" not in df.columns
+    assert list(df["Raum"]) == ["", ""]
+
+
+def test_export_keeps_ects_column_when_any_ects_known():
+    df = prepare_timetable_for_export([make_module(modulname="A Kurs", ects=3, raum="HAA 1.01"), make_module(modulname="B Kurs", ects=0)])
+    assert "ECTS" in df.columns
+    assert "HAA 1.01" in list(df["Raum"])
+
+
+def test_ics_description_omits_ects_when_not_stated():
+    ics = generate_ics_download([make_module(modulname="A Kurs", ects=0)]).decode("utf-8")
+    assert "ECTS: 0" not in ics
