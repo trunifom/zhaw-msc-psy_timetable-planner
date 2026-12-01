@@ -398,3 +398,30 @@ Faustwert Aufwand: P1 ≈ ½ Tag, P2 ≈ ½–1 Tag, P3 ≈ 1 Tag, P4 ≈ 1 Tag,
 | Neue Widgets ohne Theme-CSS (Kontrast im Dunkelmodus) | CSS-Regeln in `_inject_design_system_css()`, Hell/Dunkel-Check |
 | Textwände kehren zurück | Guard-Test für Hilfetext-Länge |
 | Excel-Datentypen brechen bestehende Tests | Tests gleichzeitig anpassen, Roundtrip prüfen |
+
+---
+
+## 9. Nachtrag: Analyse der FS27-Daten (`Vorlesungsdaten MSc FS27.xlsx`)
+
+Die echte FS27-Liste (382 Termine, 20 Module + 2 Spezialtermine, enthält die Modulgruppe **A11** aus dem Pilot-Feedback) wurde
+vollständig durch Loader, Auswahl, Vorschau, Dashboard, Wochenplan, Konfliktanalyse und Export gezogen. Die Datei lädt ohne
+Fehler, enthält aber mehrere Sonderfälle, die zu falschen Auswahlen führten. Alle unten genannten sind behoben und getestet.
+
+| # | Befund in den Daten | Auswirkung vorher | Lösung |
+|---|---|---|---|
+| S1 | „Supervision **Gr.** A–H“, „**Teilklasse** 1–3“, „GR. A“, „Gruppe C **(AAI)**“, „Halbklasse 1 **(Präsentation Nachweise)**“, „Gruppen C“; Trenner `:` / `_` | Keine Gruppe erkannt, alle Parallelangebote in „STANDARD“ gebündelt: bei A11-3 wurden **alle 7 Supervisionsgruppen gleichzeitig** gewählt (21 Termine statt 3) | `_split_course_variant` erweitert (Schlüsselwörter, Trenner, nachgestellte Klammer wird durchgeschaut, „Gr.“ → „Gruppe“) |
+| S2 | **Ganzklasse** neben Halb-/Teilklassen (EF11-2, A11-6, HS26 F9-1/KP12-2) | „Ganzklasse“ war eine *wählbare* Gruppe; wer nur „Gruppe A“ wählte, verlor die Ganzklasse-Termine | Ganzklasse gilt wie „STANDARD“ als gemeinsam (`_COMMON_VARIANTS`) |
+| S3 | Zwei **unabhängige Wahlarten in einem Kurs**: A11-4 (Halbklasse × Supervisionsgruppe), HS26 EF12-1 (Durchführung × Gruppe darin) | Eine gemeinsame Liste, bei EF12-1 14 „Gruppen“-Termine für alle gebündelt | Pro Wahlart ein eigenes Auswahlfeld („Deine Halbklasse“, „Deine Gruppe“ …); Zeilen werden nach allen Wahlarten gefiltert (`_component_group_dimensions`, `_component_selected_rows`) |
+| S4 | Parallelangebote nur im **Titel**: ZRM-Grundkurs „(Maike Vogel)“ …, „Qualitativ (Mugier)“ / „Quantitativ (Ulrich)“, AFK-Kolloquium je Institut | Alles gebündelt, Student bekommt sämtliche Durchführungen | `_family_variant_overrides`: gemeinsames Titelpräfix je Kurs, Rest wird zur Gruppe; nur bei ≥ 2 verschiedenen Resten (ein einzelner Zusatztitel wie „Fragestunde freiwillig“ bleibt ein normaler Termin) |
+| S5 | Prüfung mit Gruppenbezug: „EF11-1 … Durchführung 1 / Prüfung“ | Beide Prüfungen immer dabei | Prüfungen folgen der gewählten Gruppe und dem Bestandteil (abgewählter Bestandteil → keine Prüfung) |
+| S6 | Spalte „Prüfung“ = **„Nachweis“** (F13-1) | Nicht als Prüfung erkannt | `Nachweis`/`Leistungsnachweis` (Spalte und Titelsuffix) zählt als Prüfung; „(ohne Nachweis)“ bleibt normaler Termin |
+| S7 | Kein ECTS-, kein Raum-Spalte | „… · **0 ECTS** …“, Spalte aus Nullen, „N/A“ in 382 Excel-Zellen, „ECTS: 0“ in jedem ICS-Termin | ECTS-Angabe/-Spalte nur wenn bekannt; Raum „N/A“ im Excel leer |
+| S8 | **Doppelte Zeile** (EF11-2 Ganzklasse 14.04.) | Termin zählt doppelt, doppelt im Export | Loader entfernt exakt identische Zeilen (mit Hinweis) |
+| S9 | Titel beginnen mit der Kurs-Nr („A11-1 Beratung …“), Modul „A11“ hiess wie sein erster Kurs | „A11-1 - A11-1 Beratung …“ in Legende/Konflikten, „A11 - A11-1 Beratung bei …“ als Modultitel | Code wird nicht doppelt gezeigt; Modul zeigt die Titel seiner Kurse; Titel mit falschem Code (EF11-2 heisst „EF11-1 …“) wird bereinigt |
+| S10 | **Spezialtermine** ohne Modul-Nr (Diplomfeier 22.09.) | „22 Module“ (2 sind Veranstaltungen), Semester „bis 22.09.2027“ | Zählen nicht als Modul und bestimmen nicht das Semesterende |
+| S11 | Mehrere **Prüfungstermine mit gleichem Titel** (OEB11-1: 6 Halbtage, A11-5: vormittags/nachmittags) | Alle zählen als Prüfung, ohne Hinweis | Quelle nennt kein Zuteilungsmerkmal → alle bleiben, aber Hinweis „oft Zeitfenster, myZHAW prüfen“ |
+| S12 | Dozent:in-Zellen mit mehreren Personen („A & B“, „A; B; C“) | Filter bot nur Kombi-Strings an | Filter pro Person (`_lecturer_names`) |
+| S13 | CSS: leeres Eingabefeld des Multiselects lag **opak über dem ersten Chip** | Erster Chip links abgeschnitten („ruppe A“) in *jedem* Multiselect | `[data-baseweb="select"] input {background: transparent}` (Fehler bestand schon vorher, nur bei vielen Gruppen auffällig) |
+
+**Bewusst nicht geändert:** der Semesterraster zeigt nur Wochen mit Terminen (KW 26 → KW 38 liegt direkt nebeneinander, wenn die
+Diplomfeier gewählt ist); „Fragestunde freiwillig“ bleibt ein normaler Termin (die Quelle markiert Freiwilligkeit nur im Titel).

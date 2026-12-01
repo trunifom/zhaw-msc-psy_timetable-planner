@@ -905,3 +905,12 @@ server keeps old imported modules and reports misleading `ImportError`s.
   Hinweis: Playwrights `set_input_files` trifft nach dem Entfernen einer Datei ein veraltetes Eingabefeld; für den
   erneuten Upload den echten Dateidialog (`expect_file_chooser`) verwenden.
 - Die Streamlit-Instanz lädt `src/i18n.py` nicht zuverlässig nach: nach Textänderungen den Server neu starten.
+
+## FS27-Sonderfälle (data/real, nicht im Repo)
+
+Neue Tests decken die Befunde aus der Analyse von `Vorlesungsdaten MSc FS27.xlsx` ab, ohne die echte Datei zu benötigen
+(Konzept §9): `test_split_course_variant_fs27_special_cases` (parametrisiert), Wahlarten/Dimensionen
+(`test_independent_kinds_of_choice_*`, `test_nested_durchfuehrung_*`), Familien-Titel-Erkennung, Nachweis-Prüfung,
+Doppelzeilen/ECTS/Raum im Loader und Export, Modultitel/Legende ohne doppelten Code, Spezialtermine ausserhalb des Semesters.
+Für einen Gesamtlauf mit echten Daten: App starten, `data/real/Vorlesungsdaten MSc FS27.xlsx` hochladen, "Alle auswählen",
+alle Tabs prüfen (erwartet: keine `stException`, A11 mit Wahl je Gruppe/Halbklasse/Teilklasse).
