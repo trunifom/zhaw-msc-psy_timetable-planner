@@ -1233,3 +1233,59 @@ def test_selection_summary_counts_colliding_course_pairs_not_sessions():
 
 def test_selection_summary_empty_selection_is_all_zero():
     assert app._selection_summary([]) == {"modules": 0, "sessions": 0, "ects": 0, "exams": 0, "conflicts": 0}
+
+
+# --- Komponenten eines Moduls (Pilot-Feedback F9: A11-1/-2 mit Gruppen, A11-3/-4 ohne) ---
+
+def _variants_of(modules):
+    variants = {}
+    for m in modules:
+        variants.setdefault(app._module_variant_label(m), []).append(m)
+    return variants
+
+
+def _a11_like_family(kurs_nr, title, groups):
+    """One course component: either a single un-grouped title or one title per group."""
+    if not groups:
+        return [make_module(modulname=title, modul_nr="A11", kurs_nr=kurs_nr, datum=date(2026, 9, 14))]
+    return [
+        make_module(modulname=f"{title} - Gruppe {g}", modul_nr="A11", kurs_nr=kurs_nr, datum=date(2026, 9, 14))
+        for g in groups
+    ]
+
+
+def test_component_selected_rows_single_variant_included_or_excluded():
+    rows = _a11_like_family("A11-3", "Onlineberatung", [])
+    variants = _variants_of(rows)
+    assert app._component_selected_rows(variants, True, []) == rows
+    assert app._component_selected_rows(variants, False, []) == []
+
+
+def test_component_selected_rows_grouped_component_can_now_be_excluded():
+    rows = _a11_like_family("A11-1", "Sucht", ["A", "B"])
+    variants = _variants_of(rows)
+    # Excluding a component WITH groups was impossible before F9.
+    assert app._component_selected_rows(variants, False, ["GRUPPE A", "GRUPPE B"]) == []
+
+
+def test_component_selected_rows_grouped_component_follows_chosen_groups():
+    rows = _a11_like_family("A11-1", "Sucht", ["A", "B"])
+    variants = _variants_of(rows)
+    chosen = [n for n in sorted(variants) if n.endswith("A")]
+    selected = app._component_selected_rows(variants, True, chosen)
+    assert [m.modulname for m in selected] == ["Sucht - Gruppe A"]
+
+
+def test_component_selected_rows_common_rows_belong_to_every_group():
+    common = make_module(modulname="Sucht", modul_nr="A11", kurs_nr="A11-1", datum=date(2026, 9, 14))
+    groups = _a11_like_family("A11-1", "Sucht", ["A", "B"])
+    variants = _variants_of([common] + groups)
+    group_names = app._selectable_group_names(sorted(variants))
+    selected = app._component_selected_rows(variants, True, [group_names[0]])
+    assert common in selected and len(selected) == 2
+
+
+def test_component_display_label_shows_kurs_nr_and_title_without_group_suffix():
+    rows = _a11_like_family("A11-1", "Sucht", ["A", "B"])
+    assert app._component_display_label("A11-1", rows) == "A11-1 · Sucht"
+    assert app._component_display_label("BASIS::Sucht", rows) == "Sucht"

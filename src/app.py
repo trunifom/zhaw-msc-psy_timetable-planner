@@ -2298,6 +2298,42 @@ def _module_variant_label(module: Any) -> str:
     return variant or "STANDARD"
 
 
+def _component_display_label(fam_key: str, fam_items: List[Any], max_len: int = 60) -> str:
+    """
+    Human-readable name of one course component inside a module, e.g.
+    "A11-3 · Onlineberatung" (Kurs-Nr + base title without any group suffix)
+    instead of the bare internal family key ("A11-3", or "BASIS::..." when
+    the source has no Kurs-Nr). Used for the component checkbox and the
+    component table so every component reads the same way.
+    """
+    base = _truncate_text(_split_course_variant(fam_items[0].modulname)[0] if fam_items else "", max_len)
+    if str(fam_key).startswith("BASIS::"):
+        return base or str(fam_key)[len("BASIS::"):]
+    return f"{fam_key} · {base}" if base else str(fam_key)
+
+
+def _component_selected_rows(variants: dict[str, list[Any]], included: bool, chosen_groups: list[str]) -> list[Any]:
+    """
+    Session rows one course component contributes to the selection (pure
+    helper, unit-tested): nothing when the component is excluded; all rows
+    when it has a single variant; otherwise the rows of every chosen group
+    plus the "common" rows (STANDARD rows next to >= 2 real groups, see
+    _selectable_group_names), which belong to every group.
+    """
+    if not included:
+        return []
+    variant_names = sorted(variants)
+    if len(variant_names) == 1:
+        return list(variants[variant_names[0]])
+    group_names = _selectable_group_names(variant_names)
+    return [
+        row
+        for name in variant_names
+        if name in chosen_groups or name not in group_names
+        for row in variants[name]
+    ]
+
+
 def _has_undistinguished_parallel_offerings(items: List[Any]) -> bool:
     """
     True if `items` (rows already collapsed to a single _module_variant_label
@@ -5094,106 +5130,95 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                     st.rerun()
 
             with expander_col, st.expander(t("guided.module_components_expander", module=label), expanded=False):
+                # One uniform pattern for EVERY component (pilot feedback:
+                # A11-1/-2 showed a group multiselect while A11-3/-4 showed a
+                # checkbox - same concept, two different widgets, chosen only
+                # by how the source data happens to be structured): each
+                # component gets the same "include" checkbox; if it ALSO has
+                # several groups, the group choice appears underneath as a
+                # refinement, not as a replacement.
+                st.caption(t("guided.components_intro", count=len(families)))
                 for fam_key, fam_items in sorted(families.items(), key=lambda pair: pair[0]):
                     variants: dict[str, list[Any]] = {}
                     for fam_item in fam_items:
                         variants.setdefault(_module_variant_label(fam_item), []).append(fam_item)
 
                     variant_names = sorted(variants.keys())
-                    if len(variant_names) == 1:
-                        # Single variant -> nothing to CHOOSE BETWEEN, but the
-                        # student can still opt OUT of this specific component
-                        # entirely (e.g. a module listing several same-
-                        # family-but-differently-named course components,
-                        # like "A11-1 Sucht"/"A11-4 Onlineberatung", where
-                        # only some of them are actually required - the
-                        # source data doesn't encode "pick N of M", so the
-                        # student has to make that call themselves). Default
-                        # is included (opt-out, not opt-in) since the common
-                        # case - a module with exactly one lecture/seminar
-                        # component - should keep working with zero extra
-                        # clicks. The exclusion itself is tracked per
-                        # (module key, family key) pair in
-                        # excluded_module_components so it persists across
-                        # reruns and doesn't collide with a same-named family
-                        # in a different module.
-                        only_variant = variant_names[0]
-                        exclusion_key = f"{key}::{fam_key}"
-                        is_included = st.checkbox(
-                            t("guided.include_component_checkbox_named", family=fam_key),
-                            value=exclusion_key not in excluded_components,
-                            key=f"include_component_{exclusion_key}",
-                            help=t("guided.include_component_help"),
-                        )
-                        if is_included:
-                            excluded_components.discard(exclusion_key)
-                        else:
-                            excluded_components.add(exclusion_key)
-
-                        if is_included:
-                            module_selected.extend(variants[only_variant])
-                            # This can still hide several genuinely parallel
-                            # offerings (e.g. half-classes) if the source
-                            # data only tells them apart by lecturer, not by
-                            # a "/Gruppe A" style title suffix - see
-                            # _has_undistinguished_parallel_offerings(). We
-                            # can't resolve that ambiguity here (the source
-                            # data doesn't say which one the student is
-                            # actually in), so it's only flagged, not changed.
-                            if _has_undistinguished_parallel_offerings(variants[only_variant]):
-                                ambiguous_parallel_components.append(fam_key)
-                        family_rows.append(
-                            {
-                                c("course_component"): fam_key,
-                                c("component_type"): t("guided.component_mandatory") if is_included else t("guided.component_excluded"),
-                                c("selection"): only_variant,
-                                c("variants"): ", ".join(variant_names),
-                            }
-                        )
+                    exclusion_key = f"{key}::{fam_key}"
+                    # Default is included (opt-out, not opt-in): the common
+                    # case of a module with one lecture/seminar component
+                    # keeps working with zero extra clicks. Exclusions are
+                    # tracked per (module key, family key) in
+                    # excluded_module_components so they persist across
+                    # reruns and don't collide across modules.
+                    is_included = st.checkbox(
+                        t("guided.include_component_checkbox_named", family=_component_display_label(fam_key, fam_items)),
+                        value=exclusion_key not in excluded_components,
+                        key=f"include_component_{exclusion_key}",
+                        help=t("guided.include_component_help"),
+                    )
+                    if is_included:
+                        excluded_components.discard(exclusion_key)
                     else:
-                        # 2+ variants (e.g. "GRUPPE A/B/C"): the student may or
-                        # may not know their group yet - some courses require
-                        # picking a group at enrolment, others assign it at
-                        # the first lecture. So this is a voluntary
-                        # narrowing, not a forced either/or choice: ALL
-                        # variants start selected, and the student unticks
-                        # all but their own once they know it. Sessions of
-                        # the same course never count as conflicts with each
-                        # other (see scheduler.find_time_conflicts), only
-                        # against OTHER courses. The key is namespaced by
-                        # module key + family key so each component's choice
-                        # persists independently across reruns.
-                        selector_key = f"variant_multi::{key}::{fam_key}"
-                        # Rows WITHOUT a group suffix ("STANDARD") next to
-                        # real groups (e.g. 2 rows "... Digitalisierung"
-                        # besides "... Gruppe A/B/C") are sessions common to
-                        # all groups: always part of the selection, never
-                        # offered as a group of their own.
-                        group_names = _selectable_group_names(variant_names)
-                        common_variant_names = [v for v in variant_names if v not in group_names]
-                        chosen = st.multiselect(
-                            t("guided.variant_select_label", family=fam_key),
-                            options=group_names,
-                            default=group_names,
-                            key=selector_key,
-                            help=t("guided.variant_select_help"),
-                        )
-                        for variant_name in variant_names:
-                            if variant_name in chosen or variant_name in common_variant_names:
-                                module_selected.extend(variants[variant_name])
+                        excluded_components.add(exclusion_key)
+
+                    chosen: list[str] = []
+                    group_names = _selectable_group_names(variant_names) if len(variant_names) > 1 else []
+                    if len(variant_names) > 1:
+                        # 2+ variants (e.g. "GRUPPE A/B/C"): the student may
+                        # or may not know their group yet - so ALL groups
+                        # start selected and the student narrows down once
+                        # they know theirs. Sessions of the same course never
+                        # count as conflicts with each other (see scheduler.
+                        # find_time_conflicts), only against OTHER courses.
+                        # Rendered (disabled) even while the component is
+                        # excluded: a widget that is not rendered loses its
+                        # stored value, which would silently reset a group
+                        # choice the moment the student re-includes it. The
+                        # key stays namespaced by module + family key.
+                        _indent, group_col = st.columns([1, 14])
+                        with group_col:
+                            chosen = st.multiselect(
+                                t("guided.variant_select_label"),
+                                options=group_names,
+                                default=group_names,
+                                key=f"variant_multi::{key}::{fam_key}",
+                                help=t("guided.variant_select_help"),
+                                disabled=not is_included,
+                            )
+
+                    component_rows = _component_selected_rows(variants, is_included, chosen)
+                    module_selected.extend(component_rows)
+
+                    if is_included and len(variant_names) == 1 and _has_undistinguished_parallel_offerings(variants[variant_names[0]]):
+                        # Several genuinely parallel offerings (e.g. half-
+                        # classes) that the source data only tells apart by
+                        # lecturer, not by a "/Gruppe A" title suffix - we
+                        # can't know which one the student is in, so this is
+                        # only flagged, not changed.
+                        ambiguous_parallel_components.append(fam_key)
+                    if is_included and len(variant_names) > 1:
                         if not chosen:
                             open_choices += 1
                         elif len(chosen) == len(group_names):
                             undecided_group_components.append(fam_key)
 
-                        family_rows.append(
-                            {
-                                c("course_component"): fam_key,
-                                c("component_type"): t("guided.component_choice"),
-                                c("selection"): ", ".join(chosen) if chosen else t("guided.not_selected"),
-                                c("variants"): ", ".join(group_names),
-                            }
-                        )
+                    if not is_included:
+                        component_type = t("guided.component_excluded")
+                    elif len(variant_names) > 1:
+                        component_type = t("guided.component_choice")
+                    else:
+                        component_type = t("guided.component_mandatory")
+                    family_rows.append(
+                        {
+                            c("course_component"): _component_display_label(fam_key, fam_items),
+                            c("component_type"): component_type,
+                            c("selection"): (
+                                ", ".join(chosen) if chosen else t("guided.not_selected")
+                            ) if len(variant_names) > 1 else variant_names[0],
+                            c("variants"): ", ".join(group_names or variant_names),
+                        }
+                    )
 
                 if include_exams:
                     module_selected.extend(exam_items)
