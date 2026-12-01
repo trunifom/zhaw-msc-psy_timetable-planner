@@ -3122,6 +3122,22 @@ def _module_short_code(module: Any) -> str:
 _SEMESTER_GRID_UNSELECTED_KEY = "__unselected__"
 
 
+def _semester_tile_hover(label: str, day: str, time_range: str, room: Any, partners: list[str]) -> str:
+    """
+    Tooltip of one tile in the semester preview grid (pilot feedback: too
+    much information at once): bold course name, one line "<weekday date> ·
+    <time>" with the room if there is one, and - only for tiles that
+    actually collide - one extra line naming the colliding course(s).
+    """
+    parts = [f"<b>{label}</b>", f"{day} · {time_range}"]
+    room_text = str(room or "").strip()
+    if room_text and room_text.upper() != "N/A":
+        parts.append(room_text)
+    if partners:
+        parts.append(f"⚠️ {t('col.conflict_partners')}: {', '.join(partners)}")
+    return "<br>".join(parts)
+
+
 def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], color_sequence: list[str] | None = None):
     """
     Build a Plotly grid preview spanning the whole semester: one row per
@@ -3215,6 +3231,13 @@ def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], c
                 "_is_conflict": id(module) in conflicted_ids,
                 "_is_selected": is_selected,
                 c("conflict_partners"): ", ".join(conflict_partner_names.get(id(module), [])),
+                "_hover": _semester_tile_hover(
+                    _module_label(module),
+                    f"{_weekday_label(module)} {datum_value.strftime('%d.%m.%Y')}",
+                    f"{module.startzeit.strftime('%H:%M')} - {module.endzeit.strftime('%H:%M')}",
+                    getattr(module, "raum", None),
+                    conflict_partner_names.get(id(module), []),
+                ),
             }
         )
 
@@ -3242,19 +3265,11 @@ def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], c
         color_discrete_map={unselected_label: "#b5bac6"},
         text="_short_code",
         hover_name=c("module"),
-        hover_data={
-            c("date"): True,
-            c("time"): True,
-            c("room"): True,
-            "_color_key": False,
-            "_short_code": False,
-            # Blank (not hidden) for a non-conflicting tile - showing the
-            # label with an empty value is a minor cosmetic rough edge,
-            # accepted deliberately over the complexity of a fully custom
-            # per-point hovertemplate just to suppress it conditionally.
-            c("conflict_partners"): True,
-        },
-        custom_data=["_is_exam", "_is_conflict", "_is_selected"],
+        # Index 0-2 are read by _mark_exam_sessions()/_mark_conflicted_sessions();
+        # 3 = conflict partners, 4 = the finished tooltip text (see
+        # _semester_tile_hover(): a short 2-3 line tooltip, conflict line only
+        # on tiles that actually collide - no more empty "Kollidiert mit").
+        custom_data=["_is_exam", "_is_conflict", "_is_selected", c("conflict_partners"), "_hover"],
         category_orders={c("weekday"): present_weekdays, c("week"): ordered_weeks},
     )
     # Draw order = trace order. px.scatter orders traces by first appearance
@@ -3271,6 +3286,7 @@ def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], c
         marker=dict(size=34, opacity=0.9, line=dict(width=1, color="rgba(255,255,255,0.6)")),
         textposition="middle center",
         textfont=dict(size=10, color="white"),
+        hovertemplate="%{customdata[4]}<extra></extra>",
     )
     # index 2 = "_is_selected" in custom_data above - an exam ring is only
     # the loud red color when it's part of the student's OWN selection (see
@@ -5964,6 +5980,125 @@ def render_dashboard(modules: List) -> None:
                 st.info(t("dashboard.chart.no_dated_rows"))
 
 
+def _timetable_day_entries(day_modules: List[Any], absence_settings: dict[str, Any], conflict_ids: set[int]) -> list[dict[str, Any]]:
+    """
+    One compact entry per session of a single weekday (pure helper,
+    unit-tested): when/what/where plus short badges, so the day view reads
+    "08:15-12:00 - AS1-1 Klinische Gerontopsychologie - Raum" instead of a
+    ten-column table. Details (lecturer, type, source) stay available in the
+    full table below. `date` is only filled so the caller can show it when a
+    day spans several weeks.
+    """
+    entries = []
+    for mod in sorted(day_modules, key=lambda m: ((getattr(m, "datum", None) is None), getattr(m, "datum", None) or date.max, m.startzeit)):
+        badges = []
+        if getattr(mod, "ist_pruefung", False):
+            badges.append("🔴 " + t("col.exam"))
+        if id(mod) in conflict_ids:
+            badges.append("⚠️ " + t("timetable.badge_conflict"))
+        reasons = _absence_reasons_for_module(mod, absence_settings)
+        if reasons:
+            badges.append("🚫 " + ", ".join(reasons))
+        if getattr(mod, "ist_zusatzmodul", False):
+            badges.append("🎓 " + t("col.source.bsc"))
+        room = str(getattr(mod, "raum", "") or "").strip()
+        entries.append(
+            {
+                "date": getattr(mod, "datum", None),
+                "time": f"{mod.startzeit.strftime('%H:%M')}\u2013{mod.endzeit.strftime('%H:%M')}",
+                "title": _module_legend_label(mod, 60),
+                "room": "" if room.upper() == "N/A" else room,
+                "badges": badges,
+            }
+        )
+    return entries
+
+
+def _render_timetable_day_details(modules: List[Any]) -> None:
+    """
+    "Details pro Wochentag" in the Wochenplan tab. Pilot feedback: five
+    expanders with a ten-column table each were "messy". Now: ONE day at a
+    time, picked from a segmented row ("Mo (3) | Di (2) | ..." - days with
+    nothing to show are left out), shown as compact entries; the full
+    table (lecturer, type, source, ...) is one click further, collapsed.
+    """
+    absence_settings = _absence_settings()
+    blocked_days = absence_settings.get("blocked_days", set()) if absence_settings.get("blocked_enabled") else set()
+    day_labels = _weekday_labels_in_order()
+    day_keys = _weekday_keys_in_order()
+
+    mods_by_key: dict[str, list[Any]] = {}
+    for day_label, day_key in zip(day_labels, day_keys):
+        mods_by_key[day_key] = [m for m in modules if _weekday_label(m) == day_label]
+    shown_keys = [k for k in day_keys if mods_by_key[k] or k in blocked_days]
+    if not shown_keys:
+        return
+
+    # A stored choice that is no longer offered (e.g. another week was
+    # picked) must be dropped BEFORE the widget is created, otherwise the
+    # radio would error/reset unpredictably.
+    if st.session_state.get("timetable_day") not in shown_keys:
+        st.session_state.pop("timetable_day", None)
+    label_by_key = dict(zip(day_keys, day_labels))
+    selected_key = st.radio(
+        t("timetable.day_pick_label"),
+        options=shown_keys,
+        format_func=lambda k: t("timetable.day_pick_option", day=label_by_key[k], count=len(mods_by_key[k])),
+        horizontal=True,
+        key="timetable_day",
+    )
+
+    day_modules = mods_by_key[selected_key]
+    if selected_key in blocked_days:
+        halfday = absence_settings.get("blocked_day_halfdays", {}).get(selected_key, t("guided.full_day"))
+        st.warning(t("timetable.blocked_day_warning", halfday=halfday))
+    if not day_modules:
+        st.caption(t("timetable.day_empty"))
+        return
+
+    conflict_ids = {id(m) for pair in find_time_conflicts(modules) for m in pair}
+    entries = _timetable_day_entries(day_modules, absence_settings, conflict_ids)
+    show_date = len({e["date"] for e in entries}) > 1
+    for entry in entries:
+        when = f"**{entry['time']}**"
+        if show_date and entry["date"]:
+            when = f"{entry['date'].strftime('%d.%m.')} · " + when
+        col_when, col_what = st.columns([2, 7])
+        with col_when:
+            st.markdown(when)
+        with col_what:
+            st.markdown(entry["title"] + (f" · {entry['room']}" if entry["room"] else ""))
+            if entry["badges"]:
+                st.caption(" · ".join(entry["badges"]))
+
+    with st.expander(t("timetable.day_all_columns"), expanded=False):
+        day_rows = [
+            {
+                c("date"): mod.datum,
+                c("start"): mod.startzeit.strftime("%H:%M"),
+                c("end"): mod.endzeit.strftime("%H:%M"),
+                c("module"): mod.modulname,
+                c("exam"): t("guided.yes") if getattr(mod, "ist_pruefung", False) else t("guided.no"),
+                c("type"): mod.modultyp,
+                c("room"): mod.raum,
+                c("lecturers"): mod.dozierende,
+                c("reason"): ", ".join(_absence_reasons_for_module(mod, absence_settings)),
+                c("source"): _zusatzmodul_marker(mod),
+            }
+            for mod in sorted(day_modules, key=lambda x: x.startzeit)
+        ]
+        st.dataframe(
+            _style_absence_rows(pd.DataFrame(day_rows), c("reason")),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
+                c("start"): st.column_config.TimeColumn(c("start"), format="HH:mm", width="small"),
+                c("end"): st.column_config.TimeColumn(c("end"), format="HH:mm", width="small"),
+            },
+        )
+
+
 def render_timetable(modules: List) -> None:
     """
     Render the Timetable tab: a "typical week" Gantt chart
@@ -6046,60 +6181,8 @@ def render_timetable(modules: List) -> None:
             st.info(t("dashboard.chart.no_data"))
 
     with card("timetable-daily", "📋", t("timetable.section.daily_details")):
-        settings = _absence_settings()
-        blocked_days = settings.get("blocked_days", set()) if settings.get("blocked_enabled") else set()
-        day_order = _weekday_labels_in_order()
-        for day in day_order:
-            daily_mods = sorted([m for m in filtered_modules if _weekday_label(m) == day], key=lambda x: x.startzeit)
-            day_key = _weekday_keys_in_order()[day_order.index(day)]
-            day_blocked = day_key in blocked_days
-            if not daily_mods and not day_blocked:
-                continue
+        _render_timetable_day_details(filtered_modules)
 
-            with st.expander(t("timetable.day_expander", day=day, count=len(daily_mods)), expanded=day_blocked):
-                if day_blocked:
-                    day_halfday = settings.get("blocked_day_halfdays", {}).get(day_key, t("guided.full_day"))
-                    st.error(t("timetable.blocked_day_warning", halfday=day_halfday))
-
-                if daily_mods:
-                    # A real table instead of stacked markdown/caption lines
-                    # per entry: same information, but scannable as a grid
-                    # (per this app's table-design principles - see
-                    # docs/TESTING-README.md and the "column_config"
-                    # conventions used throughout this file) rather than
-                    # read top-to-bottom one field at a time. Absence
-                    # conflicts get the same red row-tint used everywhere
-                    # else in the app (_style_absence_rows), replacing the
-                    # old one-off "🔴 " text prefix - one consistent visual
-                    # language for "this row has an absence conflict"
-                    # instead of a different convention per tab. The reason
-                    # itself stays in its own column (not just the tint),
-                    # so the signal is never color-alone.
-                    day_rows = [
-                        {
-                            c("date"): mod.datum,
-                            c("start"): mod.startzeit.strftime("%H:%M"),
-                            c("end"): mod.endzeit.strftime("%H:%M"),
-                            c("module"): mod.modulname,
-                            c("exam"): t("guided.yes") if getattr(mod, "ist_pruefung", False) else t("guided.no"),
-                            c("type"): mod.modultyp,
-                            c("room"): mod.raum,
-                            c("lecturers"): mod.dozierende,
-                            c("reason"): ", ".join(_absence_reasons_for_module(mod, settings)),
-                            c("source"): _zusatzmodul_marker(mod),
-                        }
-                        for mod in daily_mods
-                    ]
-                    st.dataframe(
-                        _style_absence_rows(pd.DataFrame(day_rows), c("reason")),
-                        hide_index=True,
-                        width="stretch",
-                        column_config={
-                            c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
-                            c("start"): st.column_config.TimeColumn(c("start"), format="HH:mm", width="small"),
-                            c("end"): st.column_config.TimeColumn(c("end"), format="HH:mm", width="small"),
-                        },
-                    )
 
 def render_conflict_analysis(conflicts: List[Tuple], selected_modules: List[Any], all_modules: List[Any]) -> None:
     """

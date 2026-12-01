@@ -1289,3 +1289,31 @@ def test_component_display_label_shows_kurs_nr_and_title_without_group_suffix():
     rows = _a11_like_family("A11-1", "Sucht", ["A", "B"])
     assert app._component_display_label("A11-1", rows) == "A11-1 · Sucht"
     assert app._component_display_label("BASIS::Sucht", rows) == "Sucht"
+
+
+# --- Wochenplan: Tagesansicht und Tooltip (Pilot-Feedback F10) ----------------
+
+def test_semester_tile_hover_has_conflict_line_only_for_conflicting_tiles():
+    plain = app._semester_tile_hover("Kurs A", "Montag 14.09.2026", "09:00 - 10:00", "HAA 1.01", [])
+    assert "<b>Kurs A</b>" in plain and "HAA 1.01" in plain
+    assert "⚠️" not in plain
+    clash = app._semester_tile_hover("Kurs A", "Montag 14.09.2026", "09:00 - 10:00", None, ["Kurs B"])
+    assert "Kurs B" in clash and "⚠️" in clash
+
+
+def test_semester_grid_figure_uses_short_custom_tooltip():
+    a = make_module(modulname="Kurs A", modul_nr="A1", datum=date(2026, 9, 14))
+    fig, _, _ = app._semester_grid_figure([a], [a])
+    assert fig.data[0].hovertemplate == "%{customdata[4]}<extra></extra>"
+    assert "Kurs A" in fig.data[0].customdata[0][4]
+
+
+def test_timetable_day_entries_are_chronological_and_carry_badges():
+    late = make_module(modulname="Spaeter Kurs", datum=date(2026, 9, 14), startzeit=time(14, 0), endzeit=time(16, 0), ist_pruefung=True)
+    early = make_module(modulname="Frueher Kurs", datum=date(2026, 9, 14), startzeit=time(8, 15), endzeit=time(10, 0), raum="HAA 1.01")
+    settings = app._absence_settings()  # nothing configured in a bare test session
+    entries = app._timetable_day_entries([late, early], settings, {id(early)})
+    assert [e["title"].endswith(n) for e, n in zip(entries, ["Frueher Kurs", "Spaeter Kurs"])] == [True, True]
+    assert entries[0]["time"] == "08:15–10:00" and entries[0]["room"] == "HAA 1.01"
+    assert any("Konflikt" in b or "Conflict" in b for b in entries[0]["badges"])
+    assert any("🔴" in b for b in entries[1]["badges"])
