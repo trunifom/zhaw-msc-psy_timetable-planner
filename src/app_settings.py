@@ -130,7 +130,7 @@ SHOW_THEME_SWITCHER: bool = False
 
 ThemeDefault = Literal["light", "dark", "auto"]
 
-DEFAULT_THEME: ThemeDefault = "auto"
+DEFAULT_THEME: ThemeDefault = "light"
 """
 The theme ("light"/"dark") a first-time visitor sees before ever touching
 the sidebar light/dark toggle, if SHOW_THEME_SWITCHER is enabled.
@@ -142,7 +142,8 @@ the sidebar light/dark toggle, if SHOW_THEME_SWITCHER is enabled.
   first script run of a session (see app._resolve_default_theme()'s
   docstring for the exact fallback rule).
 
-Recommended/default per the UX research behind docs/UX-OPTIMIERUNGEN-
+Default is "light" (pilot decision 2026-12: every visitor starts in the light design,
+independent of the browser/OS setting). "auto" follows the browser instead - per the UX research behind docs/UX-OPTIMIERUNGEN-
 README.md's "Zusatzempfehlung B" (NN/g: users treat dark mode as a
 system-wide setting they expect apps to respect, not something to
 re-toggle per app).

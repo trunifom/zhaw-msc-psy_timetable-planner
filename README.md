@@ -125,7 +125,7 @@ Die drei Auswahltabellen in Schritt 2 (Modulbasiert/Nach Kursname/"Alle Termine 
 
 Zusätzliche Einstellungen (die Sidebar erscheint nur noch, wenn Umschalter oder Export-Platzierung "sidebar" aktiviert sind) bzw. im Dashboard:
 
-- **Design und Sprache:** Die Umschalter sind für die Testrunde ausgeblendet und lassen sich in [src/app_settings.py](src/app_settings.py) wieder aktivieren. Das Startdesign wird weiterhin über `DEFAULT_THEME` bestimmt.
+- **Design und Sprache:** Die Umschalter sind für die Testrunde ausgeblendet und lassen sich in [src/app_settings.py](src/app_settings.py) wieder aktivieren. Das Startdesign ist immer das helle Design (`DEFAULT_THEME = "light"`, unabhängig von der Browser-Einstellung).
 - Im Dashboard-Tab hat jedes Diagramm ein einklappbares "🎨 Diagramm-Einstellungen"-Panel: Farbpalette bzw. Farbskala wählen, einzelne Wochentage aus-/einblenden, und je nach Chart zusätzlich Farbmodus oder Ansicht umschalten. Die native Plotly-Werkzeugleiste über jedem Diagramm erlaubt zusätzlich Zoomen, Verschieben und PNG-Export
 
 ## Zusatzmodule für Passerellen-Studierende
