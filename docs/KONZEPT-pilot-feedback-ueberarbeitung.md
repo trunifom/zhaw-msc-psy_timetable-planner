@@ -453,3 +453,7 @@ Kurse lassen sich weiterhin über die Filter „Suche Kurs-Nr“ / „Kursname�
 ### 9.3 Darstellung Module mit mehreren Kursen/Gruppen (Etappe A)
 
 Gruppenwahl als **Pills** statt Mehrfachauswahl-Chips (alles auf einen Blick, bei 8 Gruppen kompakt). Nichts angetippt = Gruppe noch offen, alle Termine dabei (gleicher Zustand wie früher "alle vorgewählt"); ein Tipp auf die eigene Gruppe genügt. Pro Kurs ein **Status-Abzeichen** (Symbol + Text, nie nur Farbe): grau = nicht dabei, orange = Gruppe offen, grün = gewählt. Abschnitte "Hier musst du wählen (n)" zuerst, "Pflichtteile (n)" danach. Die Zusammenfassungstabelle am Ende entfällt (Abzeichen zeigen dasselbe). Auswahllogik unverändert (`_component_selected_rows`).
+
+### 9.4 Weniger Symbole
+
+Rückmeldung: zu viele bunte Emojis. Jetzt nur noch schlichte Textzeichen (✓ ⚠ ✕) und das 🎓-Kennzeichen für Zusatzmodule; Tabs, Kartenköpfe, Überschriften, Toasts (Material-Icon) und Expander ohne Bild-Emoji.

@@ -983,7 +983,6 @@ def card(key: str, icon: str = "", title: str = "", subtitle: str = ""):
             subtitle_html = f'<span class="zp-card-subtitle">{subtitle}</span>' if subtitle else ""
             st.markdown(
                 f'<div class="zp-card-header">'
-                f'<span class="zp-card-icon">{icon}</span>'
                 f'<span class="zp-card-title">{title}</span>'
                 f'{subtitle_html}'
                 f'</div>',
@@ -1056,7 +1055,7 @@ def _render_survey_widget() -> None:
     st.markdown(
         f"""
         <details class="zp-feedback zp-survey">
-            <summary title="{escape(t('survey.tab_label'), quote=True)}" aria-label="{escape(t('survey.tab_label'), quote=True)}">📋 <span class="zp-survey-label">{escape(t('survey.tab_label'))}</span></summary>
+            <summary title="{escape(t('survey.tab_label'), quote=True)}" aria-label="{escape(t('survey.tab_label'), quote=True)}"><span class="zp-survey-label">{escape(t('survey.tab_label'))}</span></summary>
             <div class="zp-feedback-panel">
                 <div class="zp-feedback-title">{escape(t('survey.title'))}</div>
                 <div class="zp-feedback-text">{escape(t('survey.instructions'))}</div>
@@ -1279,7 +1278,7 @@ def handle_file_upload(uploaded_file: Any, ist_zusatzmodul: bool = False) -> Non
             # schedule, without ever re-ticking the checkbox (see the bug
             # this fixes at the other three reset sites in this file).
             st.session_state.planning_finalized = False
-            st.toast(t("upload.success"), icon="✅")
+            st.toast(t("upload.success"), icon=":material/check_circle:")
             _warn_if_rows_dropped(load_stats)
             _warn_if_dates_missing(st.session_state[modules_key])
             return
@@ -1324,7 +1323,7 @@ def handle_file_upload(uploaded_file: Any, ist_zusatzmodul: bool = False) -> Non
                 # See the comment at the CSV branch above for why this reset
                 # is needed here too.
                 st.session_state.planning_finalized = False
-                st.toast(t("upload.success_sheet", sheet_name=sheet_name), icon="✅")
+                st.toast(t("upload.success_sheet", sheet_name=sheet_name), icon=":material/check_circle:")
                 _warn_if_rows_dropped(load_stats)
                 _warn_if_dates_missing(st.session_state[modules_key])
                 return
@@ -1470,7 +1469,7 @@ def render_export_section(modules: List) -> None:
                 st.warning(t("export.groups_undecided_warning", courses=", ".join(undecided_courses)))
             slot_exam_courses = sorted({k[0] for k in multi_slot_exam_keys(modules) if k[0]})
             if slot_exam_courses:
-                st.caption("ℹ️ " + t("export.exam_slots_note", courses=", ".join(slot_exam_courses)))
+                st.caption(t("export.exam_slots_note", courses=", ".join(slot_exam_courses)))
             modules_without_date = sum(1 for m in modules if getattr(m, "datum", None) is None)
             st.caption(t("export.ics_summary", count=len(modules)))
             if modules_without_date:
@@ -3452,7 +3451,7 @@ def _semester_tile_hover(label: str, day: str, time_range: str, room: Any, partn
     if room_text and room_text.upper() != "N/A":
         parts.append(room_text)
     if partners:
-        parts.append(f"⚠️ {t('col.conflict_partners')}: {', '.join(partners)}")
+        parts.append(f"⚠ {t('col.conflict_partners')}: {', '.join(partners)}")
     return "<br>".join(parts)
 
 
@@ -3677,7 +3676,7 @@ def _render_selection_summary(selected_modules: List[Any]) -> None:
     signature = frozenset(_module_group_key(m) for m in selected_modules)
     previous = st.session_state.get("_last_selection_sig")
     if previous is not None and previous != signature:
-        st.toast(t("guided.toast_updated", modules=summary["modules"]), icon="✅")
+        st.toast(t("guided.toast_updated", modules=summary["modules"]), icon=":material/check_circle:")
     st.session_state["_last_selection_sig"] = signature
 
     st.markdown(
@@ -5592,17 +5591,17 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                 )
                 multi_slot_exams = _multi_slot_exam_courses(exam_items)
                 if include_exams and multi_slot_exams:
-                    st.caption("ℹ️ " + t("guided.exam_slots_hint", courses=", ".join(multi_slot_exams)))
+                    st.caption(t("guided.exam_slots_hint", courses=", ".join(multi_slot_exams)))
                 if undecided_group_components:
                     st.caption(
-                        "ℹ️ " + t(
+                        t(
                             "guided.groups_undecided_hint",
                             components=", ".join(sorted(set(undecided_group_components))),
                         )
                     )
                 if ambiguous_parallel_components:
                     st.caption(
-                        "⚠️ " + t(
+                        "⚠ " + t(
                             "guided.parallel_groups_hint",
                             components=", ".join(sorted(set(ambiguous_parallel_components))),
                         )
@@ -6065,7 +6064,7 @@ def _render_upload_section() -> None:
                 )
             )
 
-        with st.expander(f"🌉 {t('sidebar.section.zusatzmodule')}", expanded=bool(st.session_state.get("processed_modules_zusatz"))):
+        with st.expander(t('sidebar.section.zusatzmodule'), expanded=bool(st.session_state.get("processed_modules_zusatz"))):
             st.caption(t("sidebar.zusatzmodule.short"))
             st.markdown(t("sidebar.zusatzmodule.description"))
 
@@ -6345,12 +6344,12 @@ def _timetable_day_entries(day_modules: List[Any], absence_settings: dict[str, A
     for mod in sorted(day_modules, key=lambda m: ((getattr(m, "datum", None) is None), getattr(m, "datum", None) or date.max, m.startzeit)):
         badges = []
         if getattr(mod, "ist_pruefung", False):
-            badges.append("🔴 " + t("col.exam"))
+            badges.append(t("col.exam"))
         if id(mod) in conflict_ids:
-            badges.append("⚠️ " + t("timetable.badge_conflict"))
+            badges.append("⚠ " + t("timetable.badge_conflict"))
         reasons = _absence_reasons_for_module(mod, absence_settings)
         if reasons:
-            badges.append("🚫 " + ", ".join(reasons))
+            badges.append("✕ " + ", ".join(reasons))
         if getattr(mod, "ist_zusatzmodul", False):
             badges.append("🎓 " + t("col.source.bsc"))
         room = str(getattr(mod, "raum", "") or "").strip()
@@ -7028,7 +7027,7 @@ def main() -> None:
     # it any time; settings.QUICKSTART_DEFAULT_EXPANDED only decides the
     # state before the first upload.
     quickstart_open = settings.QUICKSTART_DEFAULT_EXPANDED and not st.session_state.get("processed_modules")
-    with st.expander(f"🚀 {t('app.quickstart_title')}", expanded=quickstart_open):
+    with st.expander(t('app.quickstart_title'), expanded=quickstart_open):
         st.markdown(t("app.purpose_short"))
         st.markdown(t("app.quickstart_text"))
         if settings.SHOW_EXTENDED_QUICKSTART:

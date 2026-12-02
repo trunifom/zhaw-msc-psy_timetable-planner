@@ -1379,9 +1379,9 @@ def test_component_display_label_shows_kurs_nr_and_title_without_group_suffix():
 def test_semester_tile_hover_has_conflict_line_only_for_conflicting_tiles():
     plain = app._semester_tile_hover("Kurs A", "Montag 14.09.2026", "09:00 - 10:00", "HAA 1.01", [])
     assert "<b>Kurs A</b>" in plain and "HAA 1.01" in plain
-    assert "⚠️" not in plain
+    assert "⚠" not in plain
     clash = app._semester_tile_hover("Kurs A", "Montag 14.09.2026", "09:00 - 10:00", None, ["Kurs B"])
-    assert "Kurs B" in clash and "⚠️" in clash
+    assert "Kurs B" in clash and "⚠" in clash
 
 
 def test_semester_grid_figure_uses_short_custom_tooltip():
@@ -1399,7 +1399,7 @@ def test_timetable_day_entries_are_chronological_and_carry_badges():
     assert [e["title"].endswith(n) for e, n in zip(entries, ["Frueher Kurs", "Spaeter Kurs"])] == [True, True]
     assert entries[0]["time"] == "08:15–10:00" and entries[0]["room"] == "HAA 1.01"
     assert any("Konflikt" in b or "Conflict" in b for b in entries[0]["badges"])
-    assert any("🔴" in b for b in entries[1]["badges"])
+    assert any(("Prüfung" in b or "Exam" in b) for b in entries[1]["badges"])
 
 
 # --- FS27: Dozierende, Prüfungs-Zeitfenster, Legende, ECTS ----------------------
