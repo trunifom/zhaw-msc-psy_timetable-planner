@@ -521,14 +521,46 @@ def _inject_design_system_css() -> None:
             color: var(--zp-text) !important;
         }}
 
-        /* --- Tabs: active tab gets the accent color as an underline,
-           making "where am I" unambiguous at a glance. --------------- */
-        div[data-testid="stTabs"] button {{
-            color: var(--zp-text-muted) !important;
+        /* --- Tabs: must read as clickable tabs even without icons (pilot
+           feedback: plain text labels did not look like a navigation).
+           Every tab is a bordered, rounded "file-card" button; the active
+           one is filled with the accent color, the strip sits on an accent
+           baseline. Hover/focus states make "you can click this" visible. --- */
+        div[data-testid="stTabs"] [role="tablist"] {{
+            gap: 0.35rem;
+            border-bottom: 2px solid var(--zp-accent);
         }}
-        div[data-testid="stTabs"] button[aria-selected="true"] {{
+        div[data-testid="stTabs"] [data-baseweb="tab-highlight"],
+        div[data-testid="stTabs"] [data-baseweb="tab-border"],
+        div[data-testid="stTabs"] .react-aria-SelectionIndicator {{
+            display: none !important;
+        }}
+        div[data-testid="stTabs"] [role="tab"] {{
+            background: var(--zp-surface) !important;
+            border: 1px solid var(--zp-border-strong) !important;
+            border-bottom: none !important;
+            border-radius: 10px 10px 0 0 !important;
+            padding: 0.55rem 1.15rem !important;
+            height: auto !important;
             color: var(--zp-text) !important;
-            border-bottom: 2px solid var(--zp-accent) !important;
+            cursor: pointer;
+            transition: background 0.12s ease;
+        }}
+        div[data-testid="stTabs"] [role="tab"] p {{
+            color: inherit !important;
+            font-weight: 600;
+        }}
+        div[data-testid="stTabs"] [role="tab"]:hover {{
+            background: var(--zp-surface-hover) !important;
+        }}
+        div[data-testid="stTabs"] [role="tab"][aria-selected="true"] {{
+            background: var(--zp-accent) !important;
+            border-color: var(--zp-accent) !important;
+            color: var(--zp-accent-text) !important;
+        }}
+        div[data-testid="stTabs"] [role="tab"]:focus-visible {{
+            outline: 2px solid var(--zp-accent);
+            outline-offset: 2px;
         }}
 
         /* Keep the main tab strip in view while scrolling (pilot feedback:
