@@ -441,3 +441,11 @@ Formulierung („sollte“, „könnte“, „vermutlich“) mit Verweis auf die
 
 Nicht umgesetzt (bewusst): Prüfungstermine automatisch zu einem Fenster zusammenfassen – ohne Bestätigung durch den Studiengang
 wäre das geraten; „Pflichtmodul“ ohne Studienjahr bleibt unkommentiert.
+
+### 9.2 Rückmeldung einer dritten Person: „A11 hat nur den Kurs A11-1“
+
+Getestet wurde der alte `main`-Stand. Dort hiess die Modulzeile „A11 - A11-1 Beratung bei problematischem Medienumgang“ (Titel des ersten Kurses),
+die übrigen Kurse (A11-2 … A11-7) waren zwar da (Spalte „Kurse“ = 7, Auswahl darunter), aber nicht erkennbar. Auf diesem Branch teils schon
+durch S9 behoben (Modul zeigt die Titel seiner Kurse). Zusätzlich: Spalte **„Enthaltene Kurse“** (alle Kurs-Nummern), Erklärsatz über der Tabelle
+(„Ein Modul kann mehrere Kurse enthalten … darunter siehst du alle seine Kurse und kannst einzelne abwählen“), Modultitel auf 80 Zeichen gekürzt.
+Kurse lassen sich weiterhin über die Filter „Suche Kurs-Nr“ / „Kursname“ finden.

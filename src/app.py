@@ -2368,7 +2368,7 @@ def _module_group_display(module_key: str, modules: List[Any]) -> str:
         title = " ".join(common) if len(set(bases)) > 1 and len(common) >= 2 else shortest
         titles.append(_strip_code_prefix(title, course_key).strip(" -:/"))
     label = " · ".join(dict.fromkeys(t_ for t_ in titles if t_))
-    return f"{module_key} - {_truncate_text(label, 110)}" if label else module_key
+    return f"{module_key} - {_truncate_text(label, 80)}" if label else module_key
 
 
 # Variant labels that are NOT a choice but sessions every group attends
@@ -5286,6 +5286,10 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                     c("module_group"): label,
                     c("module_key"): key,
                     c("courses"): len(courses),
+                    # Codes of ALL courses of the module: a module row used to
+                    # look like it IS its first course ("A11 - A11-1 ..."), so
+                    # testers believed A11-2 ... A11-7 were missing.
+                    c("course_list"): ", ".join(courses) or "–",
                     c("rows"): len(items),
                     c("exam_dates"): exam_count,
                     c("period"): date_range,
@@ -5300,6 +5304,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
             )
             module_row_keys.append(key)
 
+        st.caption(t("guided.module_table_hint"))
         module_df = pd.DataFrame(module_rows)
         module_desired_keys = (
             set(module_forced_selection)
