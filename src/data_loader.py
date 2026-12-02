@@ -711,6 +711,19 @@ def load_schedule_from_dataframe(
                     "not on the Modul-Nr/Kurs-Nr allowlist."
                 )
 
+    # 5c. Drop rows that are identical in EVERY field (FS27: one "EF11-2 ...
+    # GANZKLASSE" session is listed twice, same lecturer, same slot). They
+    # carry no information, but would count twice in every session total
+    # and appear twice in the Excel/ICS export. Parallel offerings differ in
+    # at least their lecturer or title, so they are not touched.
+    rows_before = len(df)
+    df = df.drop_duplicates().reset_index(drop=True)
+    duplicate_rows = rows_before - len(df)
+    if duplicate_rows:
+        logger.info(f"Dropped {duplicate_rows} exact duplicate row(s).")
+    if stats is not None:
+        stats["duplicate_rows"] = duplicate_rows
+
     # 6. Object Mapping (DataFrame -> List[Pydantic Models])
     processed_modules: List[ZHAWModule] = []
     validation_errors = 0

@@ -1208,3 +1208,256 @@ def test_pilot_visibility_settings_control_rendered_widgets(monkeypatch, survey,
         at.toggle(key="sidebar_theme_toggle").set_value(True).run()
         assert not at.exception
         assert at.session_state["ui_theme"] == "dark"
+
+
+# --- _selection_summary (Pilot-Feedback F2) -----------------------------------
+
+def test_selection_summary_counts_modules_sessions_ects_exams_once_per_module():
+    # Two sessions of module A (ECTS must count once), one exam session of B.
+    a1 = make_module(modulname="Alpha", modul_nr="A1", ects=4, datum=date(2026, 9, 14))
+    a2 = make_module(modulname="Alpha", modul_nr="A1", ects=4, datum=date(2026, 9, 21))
+    b = make_module(modulname="Beta", modul_nr="B1", ects=3, ist_pruefung=True, wochentag="dienstag", datum=date(2026, 9, 15))
+    summary = app._selection_summary([a1, a2, b])
+    assert summary["modules"] == 2
+    assert summary["sessions"] == 3
+    assert summary["ects"] == 7
+    assert summary["exams"] == 1
+    assert summary["conflicts"] == 0
+
+
+def test_selection_summary_counts_colliding_course_pairs_not_sessions():
+    a = make_module(modulname="Alpha", modul_nr="A1", kurs_nr="A1-1", datum=date(2026, 9, 14))
+    b = make_module(modulname="Beta", modul_nr="B1", kurs_nr="B1-1", datum=date(2026, 9, 14))
+    assert app._selection_summary([a, b])["conflicts"] == 1
+
+
+def test_selection_summary_empty_selection_is_all_zero():
+    assert app._selection_summary([]) == {"modules": 0, "sessions": 0, "ects": 0, "exams": 0, "conflicts": 0}
+
+
+# --- Komponenten eines Moduls (Pilot-Feedback F9: A11-1/-2 mit Gruppen, A11-3/-4 ohne) ---
+
+def _a11_like_family(kurs_nr, title, groups):
+    """One course component: either a single un-grouped title or one title per group."""
+    if not groups:
+        return [make_module(modulname=title, modul_nr="A11", kurs_nr=kurs_nr, datum=date(2026, 9, 14))]
+    return [
+        make_module(modulname=f"{title} - Gruppe {g}", modul_nr="A11", kurs_nr=kurs_nr, datum=date(2026, 9, 14))
+        for g in groups
+    ]
+
+
+def test_component_selected_rows_single_variant_included_or_excluded():
+    rows = _a11_like_family("A11-3", "Onlineberatung", [])
+    assert app._component_selected_rows(rows, True, {}) == rows
+    assert app._component_selected_rows(rows, False, {}) == []
+
+
+def test_component_selected_rows_grouped_component_can_now_be_excluded():
+    rows = _a11_like_family("A11-1", "Sucht", ["A", "B"])
+    # Excluding a component WITH groups was impossible before F9.
+    assert app._component_selected_rows(rows, False, {"GRUPPE": ["GRUPPE A", "GRUPPE B"]}) == []
+
+
+def test_component_selected_rows_grouped_component_follows_chosen_groups():
+    rows = _a11_like_family("A11-1", "Sucht", ["A", "B"])
+    dims = app._component_group_dimensions(rows)
+    assert dims == {"GRUPPE": ["GRUPPE A", "GRUPPE B"]}
+    selected = app._component_selected_rows(rows, True, {"GRUPPE": ["GRUPPE A"]})
+    assert [m.modulname for m in selected] == ["Sucht - Gruppe A"]
+
+
+def test_component_selected_rows_common_rows_belong_to_every_group():
+    common = make_module(modulname="Sucht", modul_nr="A11", kurs_nr="A11-1", datum=date(2026, 9, 14))
+    groups = _a11_like_family("A11-1", "Sucht", ["A", "B"])
+    selected = app._component_selected_rows([common] + groups, True, {"GRUPPE": ["GRUPPE A"]})
+    assert common in selected and len(selected) == 2
+
+
+# --- FS27-Sonderfälle (data/real "Vorlesungsdaten MSc FS27", Kurs-Nummern A11-x etc.) ---
+
+@pytest.mark.parametrize(
+    "title, base, variant, is_exam",
+    [
+        # "Gr." is a group, any separator; the group is NOT lost in "Supervision"
+        ("A11-3 Digitale Beratungsmethoden - Supervision Gr. A", "A11-3 Digitale Beratungsmethoden - Supervision", "GRUPPE A", False),
+        ("AFK-1 Masterarbeit Kolloquium Allgemein GR. B (ohne Nachweis)", "AFK-1 Masterarbeit Kolloquium Allgemein", "GRUPPE B", False),
+        # trailing annotation behind a group belongs to the group
+        ("KP13-1 Bindungsdiagnostik / Gruppe C (MCAST)", "KP13-1 Bindungsdiagnostik", "GRUPPE C", False),
+        ("A11-4 Gesundheitscoaching - HALBKLASSE 1 (Präsentation Nachweise)", "A11-4 Gesundheitscoaching", "HALBKLASSE 1", False),
+        # colon / underscore separators, Teilklasse
+        ("A11-6 Suchtberatung: TEILKLASSE 2", "A11-6 Suchtberatung", "TEILKLASSE 2", False),
+        ("A11-6 Suchtberatung: GANZKLASSE", "A11-6 Suchtberatung", "GANZKLASSE", False),
+        ("KP11-1 Klinische Gesprächsführung _ Gruppe D", "KP11-1 Klinische Gesprächsführung", "GRUPPE D", False),
+        # "Nachweis" is an assessment date; "(ohne Nachweis)" is not
+        ("F13-1 Quantitative Methoden 4 / Nachweis", "F13-1 Quantitative Methoden 4", "PRUEFUNG", True),
+        ("AFK-1 Masterarbeit Kolloquium Institut für Mental Health (ohne Nachweis)", "AFK-1 Masterarbeit Kolloquium Institut für Mental Health (ohne Nachweis)", "", False),
+        # "Gruppen C" spelling (HS26 EF12-1), nested in a Durchführung
+        ("Lösungsorientierte Haltung - DURCHFÜHRUNG 1 / Gruppen C", "Lösungsorientierte Haltung", "DURCHFÜHRUNG 1 | GRUPPE C", False),
+    ],
+)
+def test_split_course_variant_fs27_special_cases(title, base, variant, is_exam):
+    assert app._split_course_variant(title) == (base, variant, is_exam)
+
+
+def test_ganzklasse_is_common_not_a_choice():
+    assert app._selectable_group_names(["GANZKLASSE", "HALBKLASSE 1", "HALBKLASSE 2"]) == ["HALBKLASSE 1", "HALBKLASSE 2"]
+    assert app._selectable_group_names(["GANZKLASSE", "STANDARD"]) == []
+
+
+def test_independent_kinds_of_choice_are_separate_dimensions():
+    # A11-4: Halbklasse (2 values) AND Supervisionsgruppe (3 values) in ONE course
+    rows = (
+        [make_module(modulname=f"A11-4 Gesundheitscoaching - HALBKLASSE {n}", modul_nr="A11", kurs_nr="A11-4") for n in (1, 2)]
+        + [make_module(modulname=f"A11-4 Gesundheitscoaching - Supervision Gr. {g}", modul_nr="A11", kurs_nr="A11-4") for g in "ABC"]
+        + [make_module(modulname="A11-4 Gesundheitscoaching - GANZKLASSE", modul_nr="A11", kurs_nr="A11-4")]
+    )
+    dims = app._component_group_dimensions(rows)
+    assert dims == {"GRUPPE": ["GRUPPE A", "GRUPPE B", "GRUPPE C"], "HALBKLASSE": ["HALBKLASSE 1", "HALBKLASSE 2"]}
+    chosen = {"GRUPPE": ["GRUPPE B"], "HALBKLASSE": ["HALBKLASSE 2"]}
+    names = [m.modulname for m in app._component_selected_rows(rows, True, chosen)]
+    assert sorted(names) == sorted(
+        ["A11-4 Gesundheitscoaching - HALBKLASSE 2", "A11-4 Gesundheitscoaching - Supervision Gr. B", "A11-4 Gesundheitscoaching - GANZKLASSE"]
+    )
+
+
+def test_nested_durchfuehrung_and_gruppe_select_only_own_rows():
+    # HS26 EF12-1: Durchführung 1/2, plus single sessions per Gruppe inside each
+    rows = [
+        make_module(modulname="Haltung - DURCHFÜHRUNG 1", modul_nr="EF12", kurs_nr="EF12-1"),
+        make_module(modulname="Haltung - DURCHFÜHRUNG 2", modul_nr="EF12", kurs_nr="EF12-1"),
+        make_module(modulname="Haltung - DURCHFÜHRUNG 1 / Gruppen C", modul_nr="EF12", kurs_nr="EF12-1"),
+        make_module(modulname="Haltung - DURCHFÜHRUNG 1 / Gruppen D", modul_nr="EF12", kurs_nr="EF12-1"),
+        make_module(modulname="Haltung - DURCHFÜHRUNG 2 / Gruppen A", modul_nr="EF12", kurs_nr="EF12-1"),
+    ]
+    chosen = {"DURCHFÜHRUNG": ["DURCHFÜHRUNG 1"], "GRUPPE": ["GRUPPE C"]}
+    names = [m.modulname for m in app._component_selected_rows(rows, True, chosen)]
+    assert names == ["Haltung - DURCHFÜHRUNG 1", "Haltung - DURCHFÜHRUNG 1 / Gruppen C"]
+
+
+def test_family_variant_overrides_name_parallel_offerings_by_title():
+    # A11-7 style: a common block plus parallel runs named by lecturer
+    def mk(title):
+        return make_module(modulname=title, modul_nr="A11", kurs_nr="A11-7")
+
+    rows = [
+        mk("A11-7 ZRM-Grundkurs: Theorie und Praxis"),
+        mk("A11-7 ZRM-Grundkurs: Theorie und Praxis (Maike Vogel)"),
+        mk("A11-7 ZRM-Grundkurs: Theorie und Praxis (Thomas Dyllick)"),
+    ]
+    overrides = app._family_variant_overrides(rows)
+    assert sorted(overrides.values()) == ["Maike Vogel", "Thomas Dyllick"]
+    # a single extra title is just an extra session, not a group
+    one_extra = [mk("A11-2 Beratung"), mk("A11-2 Beratung - Fragestunde freiwillig")]
+    assert app._family_variant_overrides(one_extra) == {}
+
+
+def test_nachweis_flag_and_title_mark_an_exam():
+    assert make_module(modulname="F13-1 Quant 4 / Nachweis").ist_pruefung is True
+    assert make_module(modulname="F13-1 Quant 4", pruefung_flag="Nachweis").ist_pruefung is True
+    assert make_module(modulname="AFK-1 Kolloquium (ohne Nachweis)").ist_pruefung is False
+
+
+def test_module_group_display_does_not_repeat_the_code_and_shows_all_courses():
+    single = [make_module(modulname="AF6-1 Wissenschaftstheorien", modul_nr="AF6", kurs_nr="AF6-1")]
+    assert app._module_group_display("AF6", single) == "AF6 - Wissenschaftstheorien"
+    multi = [
+        make_module(modulname="F13-1 Quantitative Methoden 4", modul_nr="F13", kurs_nr="F13-1"),
+        make_module(modulname="F13-2 Qualitative Methoden 4", modul_nr="F13", kurs_nr="F13-2"),
+    ]
+    assert app._module_group_display("F13", multi) == "F13 - Quantitative Methoden 4 · Qualitative Methoden 4"
+
+
+def test_component_display_label_shows_kurs_nr_and_title_without_group_suffix():
+    rows = _a11_like_family("A11-1", "Sucht", ["A", "B"])
+    assert app._component_display_label("A11-1", rows) == "A11-1 · Sucht"
+    assert app._component_display_label("BASIS::Sucht", rows) == "Sucht"
+
+
+# --- Wochenplan: Tagesansicht und Tooltip (Pilot-Feedback F10) ----------------
+
+def test_semester_tile_hover_has_conflict_line_only_for_conflicting_tiles():
+    plain = app._semester_tile_hover("Kurs A", "Montag 14.09.2026", "09:00 - 10:00", "HAA 1.01", [])
+    assert "<b>Kurs A</b>" in plain and "HAA 1.01" in plain
+    assert "⚠" not in plain
+    clash = app._semester_tile_hover("Kurs A", "Montag 14.09.2026", "09:00 - 10:00", None, ["Kurs B"])
+    assert "Kurs B" in clash and "⚠" in clash
+
+
+def test_semester_grid_figure_uses_short_custom_tooltip():
+    a = make_module(modulname="Kurs A", modul_nr="A1", datum=date(2026, 9, 14))
+    fig, _, _ = app._semester_grid_figure([a], [a])
+    assert fig.data[0].hovertemplate == "%{customdata[4]}<extra></extra>"
+    assert "Kurs A" in fig.data[0].customdata[0][4]
+
+
+def test_timetable_day_entries_are_chronological_and_carry_badges():
+    late = make_module(modulname="Spaeter Kurs", datum=date(2026, 9, 14), startzeit=time(14, 0), endzeit=time(16, 0), ist_pruefung=True)
+    early = make_module(modulname="Frueher Kurs", datum=date(2026, 9, 14), startzeit=time(8, 15), endzeit=time(10, 0), raum="HAA 1.01")
+    settings = app._absence_settings()  # nothing configured in a bare test session
+    entries = app._timetable_day_entries([late, early], settings, {id(early)})
+    assert [e["title"].endswith(n) for e, n in zip(entries, ["Frueher Kurs", "Spaeter Kurs"])] == [True, True]
+    assert entries[0]["time"] == "08:15–10:00" and entries[0]["room"] == "HAA 1.01"
+    assert any("Konflikt" in b or "Conflict" in b for b in entries[0]["badges"])
+    assert any(("Prüfung" in b or "Exam" in b) for b in entries[1]["badges"])
+
+
+# --- FS27: Dozierende, Prüfungs-Zeitfenster, Legende, ECTS ----------------------
+
+def test_lecturer_names_splits_combined_entries():
+    mod = make_module(dozierende="Zirkler Michael & Vetter Ariane; Glatzel Katrin")
+    assert app._lecturer_names(mod) == ["Zirkler Michael", "Vetter Ariane", "Glatzel Katrin"]
+    assert app._lecturer_names(make_module(dozierende="N/A")) == []
+
+
+def test_multi_slot_exam_courses_flags_same_title_exams_only():
+    slots = [
+        make_module(modulname="OEB11-1 Führungspsychologie / Prüfung", modul_nr="OEB11", kurs_nr="OEB11-1", datum=date(2027, 6, d))
+        for d in (16, 17)
+    ]
+    single = [make_module(modulname="F13-2 Quali / Prüfung", modul_nr="F13", kurs_nr="F13-2")]
+    assert app._multi_slot_exam_courses(slots + single) == ["OEB11-1"]
+    assert app._multi_slot_exam_courses(single) == []
+
+
+def test_module_label_does_not_repeat_the_course_code():
+    mod = make_module(modulname="A11-1 Beratung bei Medienumgang", modul_nr="A11", kurs_nr="A11-1")
+    assert app._module_label(mod) == "A11 / A11-1 - Beratung bei Medienumgang"
+    assert app._module_legend_label(mod, 60) == "A11-1 - Beratung bei Medienumgang"
+
+
+def test_ects_column_hidden_when_file_has_no_ects():
+    assert app._ects_column(pd.DataFrame({app.c("ects"): [0, 0]})) is None
+    assert app._ects_column(pd.DataFrame({app.c("ects"): [0, 3]})) is not None
+
+
+def test_stand_alone_events_do_not_stretch_semester_or_module_count():
+    regular = [
+        make_module(modulname="AF6-1 Wissenschaftstheorien", modul_nr="AF6", kurs_nr="AF6-1", datum=date(2027, 2, 23)),
+        make_module(modulname="UP2-1 Umwelt", modul_nr="UP2", kurs_nr="UP2-1", datum=date(2027, 6, 9)),
+    ]
+    feier = make_module(modulname="Diplomfeier Master", datum=date(2027, 9, 22))
+    rows = regular + [feier]
+    assert app._semester_date_bounds(rows) == (date(2027, 2, 23), date(2027, 6, 9))
+    assert app._count_modules(rows) == 2
+    # nothing but stand-alone events: they are all there is
+    assert app._semester_date_bounds([feier]) == (date(2027, 9, 22), date(2027, 9, 22))
+    assert app._count_modules([feier]) == 1
+
+
+def test_gruppen_in_ordinary_titles_is_not_cut_off():
+    assert app._split_course_variant("Therapie - Gruppen und Teams")[1] == ""
+    assert app._split_course_variant("Haltung - Durchführung 1 / Gruppen C")[1] == "DURCHFÜHRUNG 1 | GRUPPE C"
+
+
+def test_conflict_with_open_exam_slot_is_only_tentative():
+    exam1 = make_module(modulname="A11-5 Praesentation", modul_nr="A11", kurs_nr="A11-5", datum=date(2027, 1, 12), pruefung_flag="Prüfung")
+    exam2 = make_module(modulname="A11-5 Praesentation", modul_nr="A11", kurs_nr="A11-5", datum=date(2027, 1, 13), pruefung_flag="Prüfung")
+    lesson = make_module(modulname="B1-1 Vorlesung", modul_nr="B1", kurs_nr="B1-1", datum=date(2027, 1, 12))
+    pairs = app._conflict_pair_sentences([(exam1, lesson)], [exam1, exam2, lesson])
+    assert pairs[0]["tentative"] is True
+    assert "Könnte sich erübrigen" in app._conflict_pair_line(pairs[0])
+    # a single-slot exam is a certain clash
+    certain = app._conflict_pair_sentences([(exam1, lesson)], [exam1, lesson])
+    assert certain[0]["tentative"] is False
+    assert "Könnte sich erübrigen" not in app._conflict_pair_line(certain[0])

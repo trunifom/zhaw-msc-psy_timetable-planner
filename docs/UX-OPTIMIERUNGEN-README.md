@@ -415,6 +415,29 @@ with Data / Stephanie Evergreen (aktive Titel statt beschreibender Label).
 
 ---
 
+## Pilot-Feedback-Runde 2026-12 (Branch `feature/pilot-feedback-ueberarbeitung`)
+
+Zwei Testpersonen gaben zehn Rückmeldungen; Analyse, Lösungswege und verworfene Alternativen
+stehen in [KONZEPT-pilot-feedback-ueberarbeitung.md](KONZEPT-pilot-feedback-ueberarbeitung.md).
+Umgesetzt (jeweils eigener Commit):
+
+- **F7 Excel:** chronologisch sortiert, echte Datums-/Zeitzellen, Kopfzeile fixiert + Autofilter, Blatt "Nach Modul".
+- **F4 Hilfetexte:** sieben Popover mit Leitsatz/Zwischentiteln/Stichpunkten; Guard-Test in `tests/test_i18n.py`.
+- **F1/F8 Upload:** Karte "Schritt 1: Kursliste hochladen" im Hauptbereich (`_render_upload_section()`); Sidebar nur noch bei Bedarf.
+- **F2 Bestätigung:** Zusammenfassung unter Schritt 2b (`_render_selection_summary()`), Toast, "Weiter zur Vorschau".
+  Bewusst **kein** OK-Button: die Auswahl ist live, ein zweiter Zustand würde nur abweichen.
+- **F5 Konflikte:** Konflikt-Karte unter der Vorschau (`_render_inline_conflict_card()`), Tableiste per CSS sticky.
+  Damit ist auch Punkt 1 dieser Liste ("Konflikte am Ort der Auswahl") im Kern erfüllt.
+- **F9 Bestandteile:** jeder Modul-Bestandteil hat dieselbe Checkbox, Gruppenwahl als Verfeinerung
+  (`_component_selected_rows()`); Gruppen-Bestandteile sind jetzt abwählbar.
+- **F10 Tage:** Tagesauswahl + kompakte Einträge statt fünf Tabellen-Expander; kürzerer Tooltip der Vorschau.
+- Schrittnummern: 1 Upload · 2a Verfügbarkeit · 2b Kursauswahl · 3 Vorschau · 4 Export.
+
+Beim Browser-Test gefunden und behoben: neue Streamlit-Tabs tragen `role="tablist"` statt `data-baseweb`
+(Sticky-CSS deckt beide ab); die Zusatzmodule-Erfolgszeile hing einen Rerun nach, weil sie vor der Verarbeitung gezeichnet wurde.
+
+---
+
 ## Hinweise zur Abarbeitung
 
 - Vor jeder Änderung: `git status`/`git diff` prüfen, `python -m py_compile` + `pytest -q`

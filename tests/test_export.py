@@ -163,16 +163,40 @@ def test_prepare_timetable_for_export_from_modules():
     m = make_module(modulname="Kurs A", datum=date(2026, 9, 16), modul_nr="X1")
     df = prepare_timetable_for_export([m])
     assert list(df["Modul"]) == ["Kurs A"]
-    assert list(df["Datum"]) == ["2026-09-16"]
+    assert list(df["Datum"]) == [date(2026, 9, 16)]
     assert list(df["Modul-Nr"]) == ["X1"]
+
+
+def test_prepare_timetable_for_export_is_chronological_with_undated_last():
+    late = make_module(modulname="Zeta", datum=date(2026, 10, 5))
+    undated = make_module(modulname="Alpha", datum=None)
+    early = make_module(modulname="Beta", datum=date(2026, 9, 14))
+    df = prepare_timetable_for_export([late, undated, early])
+    assert list(df["Modul"]) == ["Beta", "Zeta", "Alpha"]
+    assert list(df.columns[:5]) == ["Datum", "Tag", "KW", "Von", "Bis"]
+
+
+def test_excel_export_has_real_dates_and_second_sheet_by_module():
+    from openpyxl import load_workbook
+
+    a = make_module(modulname="Zeta", datum=date(2026, 9, 14))
+    b = make_module(modulname="Alpha", datum=date(2026, 9, 21))
+    xlsx = generate_excel_download(prepare_timetable_for_export([a, b]))
+    wb = load_workbook(io.BytesIO(xlsx))
+    assert wb.sheetnames == ["Stundenplan", "Nach Modul"]
+    ws = wb["Stundenplan"]
+    assert ws["A2"].value.date() == date(2026, 9, 14)  # real date, not text
+    assert ws["F2"].value == "Zeta" and ws["F3"].value == "Alpha"
+    assert wb["Nach Modul"]["F2"].value == "Alpha"
+    assert ws.freeze_panes == "A2"
 
 
 # --- Zusatzmodule / Passerelle export tagging --------------------------------
 # See docs/planung/KONZEPT-passerelle-zusatzmodule.md section 4.5.
 
 def test_prepare_timetable_for_export_quelle_column_marks_zusatzmodul():
-    main = make_module(modulname="MSc-Modul", ist_zusatzmodul=False)
-    zusatz = make_module(modulname="BSc-Zusatzmodul", ist_zusatzmodul=True)
+    main = make_module(modulname="A MSc-Modul", ist_zusatzmodul=False)
+    zusatz = make_module(modulname="B BSc-Zusatzmodul", ist_zusatzmodul=True)
     df = prepare_timetable_for_export([main, zusatz])
     assert list(df["Quelle"]) == ["Hauptliste", "Zusatzmodul"]
 
@@ -245,3 +269,63 @@ def test_dated_event_is_marked_opaque_and_placeholder_is_transparent():
     assert "TRANSP:TRANSPARENT" in placeholder_event
     assert "VALUE=DATE" not in real_event
     assert "VALUE=DATE" in placeholder_event
+
+
+def test_export_blanks_na_room_and_drops_ects_column_without_ects():
+    modules = [make_module(modulname="A Kurs", raum="N/A", ects=0), make_module(modulname="B Kurs", raum="N/A", ects=0)]
+    df = prepare_timetable_for_export(modules)
+    assert "ECTS" not in df.columns
+    assert list(df["Raum"]) == ["", ""]
+
+
+def test_export_keeps_ects_column_when_any_ects_known():
+    df = prepare_timetable_for_export([make_module(modulname="A Kurs", ects=3, raum="HAA 1.01"), make_module(modulname="B Kurs", ects=0)])
+    assert "ECTS" in df.columns
+    assert "HAA 1.01" in list(df["Raum"])
+
+
+def test_ics_description_omits_ects_when_not_stated():
+    ics = generate_ics_download([make_module(modulname="A Kurs", ects=0)]).decode("utf-8")
+    assert "ECTS: 0" not in ics
+
+
+# --- Unsichere Angaben: Prüfungs-Slots, unbekannte Gruppe, Disclaimer --------
+
+def _unfold(ics_bytes):
+    return ics_bytes.decode("utf-8").replace("\r\n ", "")
+
+
+def _exam(title="A11-5 Praesentation", kurs="A11-5", d=date(2027, 1, 12), start="08:15", end="12:00"):
+    return make_module(modulname=title, kurs_nr=kurs, modul_nr="A11", datum=d, startzeit=start, endzeit=end, pruefung_flag="Prüfung")
+
+
+def test_multi_slot_exam_is_marked_open_in_calendar_with_soft_wording():
+    ics = _unfold(generate_ics_download([_exam(start="08:15", end="12:00"), _exam(start="13:15", end="17:00")]))
+    assert sum(1 for l in ics.splitlines() if l.startswith("SUMMARY:") and "Slot offen" in l) == 2
+    assert "sollte in der Vorlesung" in ics and "myZHAW" in ics
+    assert "Vermutlich" in ics  # hedged, no guarantee
+
+
+def test_single_exam_gets_no_slot_note():
+    ics = _unfold(generate_ics_download([_exam()]))
+    assert "Slot offen" not in ics and "Zeitslot" not in ics
+
+
+def test_undecided_group_note_only_for_listed_courses_and_not_for_exams():
+    lesson = make_module(modulname="A11-1 Sucht - Gruppe A", kurs_nr="A11-1", datum=date(2026, 9, 14))
+    other = make_module(modulname="B1-1 Anderes", kurs_nr="B1-1", datum=date(2026, 9, 15))
+    ics = _unfold(generate_ics_download([lesson, other], undecided_courses=["A11-1"]))
+    assert ics.count("Gruppe noch nicht gewaehlt") == 1
+    assert "koennte zu einer anderen Gruppe" in ics
+
+
+def test_calendar_carries_a_no_guarantee_disclaimer():
+    ics = _unfold(generate_ics_download([make_module()]))
+    assert "ohne Gewaehr" in ics
+
+
+def test_excel_gets_hinweis_column_only_when_there_is_a_note():
+    plain = prepare_timetable_for_export([make_module(modulname="X Kurs")])
+    assert "Hinweis" not in plain.columns
+    df = prepare_timetable_for_export([_exam(start="08:15", end="12:00"), _exam(start="13:15", end="17:00")])
+    assert df["Hinweis"].str.contains("myZHAW").all()

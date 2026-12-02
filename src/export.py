@@ -130,7 +130,60 @@ def _uid_base(module: Any) -> str:
 _EXAM_SUFFIX_RE = re.compile(r"\s*/\s*PR(?:UE|U|Ü)FUNG\s*$", re.IGNORECASE)
 
 
-def _event_summary(module: Any, has_date: bool) -> str:
+# Notes the app cannot be sure about. The developer is a student and gives no
+# guarantee for the source data, so every text says "should/could" and points
+# to the official places (lecture announcement, myZHAW).
+NOTE_EXAM_SLOT = (
+    "Hinweis: Zu dieser Pruefung gibt es mehrere Termine. Vermutlich hast du nur einen davon "
+    "(z. B. eine Einzelpruefung mit eigenem Zeitslot). Dein Slot sollte in der Vorlesung "
+    "bekannt gegeben werden, sonst bitte in myZHAW nachschauen."
+)
+NOTE_GROUP_UNDECIDED = (
+    "Hinweis: Du hattest deine Gruppe noch nicht gewaehlt - dieser Termin koennte zu einer "
+    "anderen Gruppe gehoeren. Nach der Einteilung bitte neu exportieren."
+)
+CALENDAR_DISCLAIMER = (
+    "Angaben ohne Gewaehr (inoffizielles Studierendenprojekt). Massgebend sind myZHAW und die "
+    "Ankuendigungen in der Vorlesung."
+)
+
+
+def _exam_slot_key(module: Any) -> tuple[str, str]:
+    course = _clean_field(getattr(module, "kurs_nr", None)) or _clean_field(getattr(module, "modul_nr", None)) or ""
+    return (course, str(getattr(module, "modulname", "") or "").strip().lower())
+
+
+def multi_slot_exam_keys(modules: Iterable) -> set[tuple[str, str]]:
+    """
+    (course, title) of exams that appear with 2+ dates under the very same
+    title (FS27: A11-5 morning/afternoon, OEB11-1 six half-days). The source
+    does not say whether all dates apply or whether each student is given one
+    time slot, so they are only flagged - never merged or dropped.
+    """
+    counts: dict[tuple[str, str], int] = {}
+    for module in modules:
+        if getattr(module, "ist_pruefung", False):
+            key = _exam_slot_key(module)
+            counts[key] = counts.get(key, 0) + 1
+    return {key for key, n in counts.items() if n >= 2}
+
+
+def module_notes(
+    module: Any,
+    slot_exam_keys: Iterable[tuple[str, str]] = (),
+    undecided_courses: Iterable[str] = (),
+) -> list[str]:
+    """Uncertainty notes for one row; shared by the ICS description and the Excel "Hinweis" column."""
+    notes: list[str] = []
+    if getattr(module, "ist_pruefung", False) and _exam_slot_key(module) in set(slot_exam_keys):
+        notes.append(NOTE_EXAM_SLOT)
+    kurs_nr = _clean_field(getattr(module, "kurs_nr", None))
+    if kurs_nr and kurs_nr in set(undecided_courses) and not getattr(module, "ist_pruefung", False):
+        notes.append(NOTE_GROUP_UNDECIDED)
+    return notes
+
+
+def _event_summary(module: Any, has_date: bool, slot_open: bool = False) -> str:
     """
     Keep the title short for narrow calendar-grid views. Only genuine
     exceptions (exam, missing date) get a visual marker - regular sessions
@@ -144,6 +197,8 @@ def _event_summary(module: Any, has_date: bool) -> str:
         name = _EXAM_SUFFIX_RE.sub("", name) or name
     if is_exam and not has_date:
         return f"⚠️ Pruefung (Datum unbekannt): {name}"
+    if is_exam and slot_open:
+        return f"⚠️ Pruefung (Slot offen): {name}"
     if is_exam:
         return f"⚠️ Pruefung: {name}"
     if not has_date:
@@ -151,13 +206,15 @@ def _event_summary(module: Any, has_date: bool) -> str:
     return name
 
 
-def _event_description(module: Any, has_date: bool) -> str:
+def _event_description(module: Any, has_date: bool, notes: Iterable[str] = ()) -> str:
     """
     Build a multi-line description, most actionable/relevant info first.
     Details already visible elsewhere in the calendar UI (start/end time
     for a properly dated event) are left out to avoid clutter.
     """
     lines: list[str] = []
+    for note in notes:
+        lines.extend([note, ""])
 
     if not has_date:
         wochentag = getattr(module, "wochentag", None)
@@ -192,7 +249,7 @@ def _event_description(module: Any, has_date: bool) -> str:
 
     if modultyp:
         lines.append(f"Modulart: {modultyp}")
-    if ects is not None:
+    if ects:  # 0 = not stated in the source file (e.g. FS27 has no ECTS column)
         lines.append(f"ECTS: {ects}")
     if attendance is not None:
         lines.append(f"Anwesenheitspflicht: {attendance}%")
@@ -207,7 +264,7 @@ def _event_description(module: Any, has_date: bool) -> str:
 
     return "\n".join(lines)
 
-def prepare_timetable_for_export(schedule_data: Iterable) -> pd.DataFrame:
+def prepare_timetable_for_export(schedule_data: Iterable, undecided_courses: Iterable[str] = ()) -> pd.DataFrame:
     """
     Transformiert die internen Datenstrukturen (z.B. aus models.py)
     in einen flachen pandas DataFrame, der optimal für den Export ist.
@@ -220,104 +277,182 @@ def prepare_timetable_for_export(schedule_data: Iterable) -> pd.DataFrame:
     so any object with that method works) or plain dicts, so callers that
     already have a dict-shaped row don't need to wrap it in a ZHAWModule
     just to export it.
+
+    Pilot feedback (2026-12): the sheet is CHRONOLOGICAL (Datum, then
+    start time, then module name; undated rows last) instead of following
+    the order of the student's selection (= grouped by module), and "Datum"/
+    "Von"/"Bis" are real `date`/`time` objects (not text), so Excel itself
+    can sort and filter them. Columns start with what a beginner looks for
+    first (Datum, Tag, Von, Bis, Modul). Plain-dict rows are appended
+    unsorted after the module rows.
     """
-    rows = []
+    module_rows = []
+    dict_rows = []
+    schedule_data = list(schedule_data)
+    slot_keys = multi_slot_exam_keys(i for i in schedule_data if hasattr(i, "to_ui_dict"))
     for item in schedule_data:
         if hasattr(item, "to_ui_dict"):
             datum_value = getattr(item, "datum", None)
-            rows.append(
+            module_rows.append(
                 {
+                    "Datum": datum_value,
+                    "Tag": getattr(item.wochentag, "value", item.wochentag).capitalize(),
+                    "KW": datum_value.isocalendar()[1] if datum_value else None,
+                    "Von": item.startzeit,
+                    "Bis": item.endzeit,
+                    "Modul": item.modulname,
+                    "Raum": item.raum,
+                    "Dozent:in": item.dozierende,
+                    "Prüfung": "Ja" if getattr(item, "ist_pruefung", False) else "Nein",
+                    "ECTS": item.ects,
+                    "Typ": item.modultyp,
                     "Modul-Nr": getattr(item, "modul_nr", None) or "",
                     "Kurs-Nr": getattr(item, "kurs_nr", None) or "",
-                    "Modul": item.modulname,
-                    "Tag": getattr(item.wochentag, "value", item.wochentag).capitalize(),
-                    "Datum": datum_value.strftime("%Y-%m-%d") if datum_value else "",
-                    "Von": item.startzeit.strftime("%H:%M"),
-                    "Bis": item.endzeit.strftime("%H:%M"),
-                    "ECTS": item.ects,
-                    "Pruefung": "Ja" if getattr(item, "ist_pruefung", False) else "Nein",
-                    "Typ": item.modultyp,
-                    "Dozent:in": item.dozierende,
-                    "Raum": item.raum,
                     # Hardcoded German like every other column here, since
                     # this file has no i18n dependency at all (unlike
                     # app.py's in-UI tables via t()/c()).
                     "Quelle": "Zusatzmodul" if getattr(item, "ist_zusatzmodul", False) else "Hauptliste",
+                    "Hinweis": " ".join(module_notes(item, slot_keys, undecided_courses)),
                 }
             )
         elif isinstance(item, dict):
-            rows.append(item)
+            dict_rows.append(item)
 
-    df = pd.DataFrame(rows)
+    # Chronological; rows without a date go last (date.max), ties by time/name.
+    module_rows.sort(
+        key=lambda r: (
+            r["Datum"] is None,
+            r["Datum"] or date.max,
+            r["Von"] or time.min,
+            str(r["Modul"]).lower(),
+        )
+    )
+
+    df = pd.DataFrame(module_rows + dict_rows)
     if df.empty:
         return df
 
+    # Source files without a room column (FS27) leave the placeholder "N/A"
+    # in every row; without ECTS information the loader fills 0. Neither is
+    # information: blank cells / no column instead of 382 x "N/A" and "0".
+    if "Raum" in df.columns:
+        df["Raum"] = df["Raum"].map(lambda v: "" if str(v).strip().upper() == "N/A" else v)
+    if "ECTS" in df.columns and (pd.to_numeric(df["ECTS"], errors="coerce").fillna(0) == 0).all():
+        df = df.drop(columns=["ECTS"])
+    # Notes column only when at least one row has a note (keeps the sheet lean).
+    if "Hinweis" in df.columns and not df["Hinweis"].astype(str).str.strip().any():
+        df = df.drop(columns=["Hinweis"])
+
     preferred_order = [
-        "Modul-Nr",
-        "Kurs-Nr",
-        "Modul",
-        "Tag",
         "Datum",
+        "Tag",
+        "KW",
         "Von",
         "Bis",
-        "ECTS",
-        "Pruefung",
-        "Typ",
-        "Dozent:in",
+        "Modul",
         "Raum",
+        "Dozent:in",
+        "Prüfung",
+        "ECTS",
+        "Typ",
+        "Modul-Nr",
+        "Kurs-Nr",
         "Quelle",
     ]
     ordered = [col for col in preferred_order if col in df.columns]
     remaining = [col for col in df.columns if col not in ordered]
     return df[ordered + remaining]
 
+
+def _write_schedule_sheet(writer: Any, df: pd.DataFrame, sheet_name: str) -> None:
+    """
+    Write `df` to `sheet_name` with beginner-friendly formatting: bold,
+    frozen header row, autofilter, date/time number formats, auto-sized
+    columns, and a light tint on exam rows. Only the first 26 columns (A-Z)
+    get width tuning via `chr(64 + idx)` - a real export never has that many.
+    """
+    from openpyxl.styles import Font, PatternFill
+
+    df.to_excel(writer, index=False, sheet_name=sheet_name)
+    worksheet = writer.sheets[sheet_name]
+    if df.empty:
+        return
+
+    worksheet.freeze_panes = "A2"
+    worksheet.auto_filter.ref = worksheet.dimensions
+    for cell in worksheet[1]:
+        cell.font = Font(bold=True)
+
+    exam_fill = PatternFill(start_color="FDE9E7", end_color="FDE9E7", fill_type="solid")
+    exam_col = list(df.columns).index("Prüfung") + 1 if "Prüfung" in df.columns else None
+
+    for idx, col in enumerate(df.columns, start=1):
+        if col == "Datum":
+            number_format, width = "DD.MM.YYYY", 12
+        elif col in ("Von", "Bis"):
+            number_format, width = "HH:MM", 8
+        else:
+            number_format, width = None, None
+        if number_format:
+            for row in worksheet.iter_rows(min_row=2, min_col=idx, max_col=idx):
+                for cell in row:
+                    cell.number_format = number_format
+        if width is None:
+            width = min(max(df[col].astype(str).map(len).max(), len(str(col))) + 2, 80)
+        if idx <= 26:
+            worksheet.column_dimensions[chr(64 + idx)].width = width
+
+    if exam_col:
+        for row in worksheet.iter_rows(min_row=2):
+            if row[exam_col - 1].value == "Ja":
+                for cell in row:
+                    cell.fill = exam_fill
+
+
 def generate_excel_download(df: pd.DataFrame) -> bytes:
     """
     Erzeugt ein Excel-Dokument im Arbeitsspeicher (RAM) für den
     direkten Download in Streamlit, ohne lokale Dateien zu schreiben.
 
-    Column widths are auto-sized to fit their longest value/header (capped
-    at 80 characters so one very long cell can't blow up the whole sheet).
-    Only the first 26 columns (A-Z) get width tuning via `chr(64 + idx)` -
-    a real export never has that many columns, so this simple single-letter
-    mapping is intentionally not extended to double letters (AA, AB, ...).
+    Two sheets: "Stundenplan" (the chronological view, as given in `df`)
+    and "Nach Modul" (same rows grouped by module, then date - the former
+    default view, kept for anyone who prefers it).
     """
     output = io.BytesIO()
     if df is None:
         df = pd.DataFrame()
 
+    by_module = df
+    if not df.empty and "Modul" in df.columns:
+        # Stable: df is already chronological, so sorting by module name
+        # alone keeps each module's rows in date order (undated last).
+        order = sorted(range(len(df)), key=lambda i: str(df.iloc[i]["Modul"]).lower())
+        by_module = df.iloc[order]
+
     # Prefer openpyxl because it is already used by pandas for Excel input,
     # so no extra dependency is pulled in just for writing.
     try:
         with pd.ExcelWriter(output, engine="openpyxl") as writer:
-            df.to_excel(writer, index=False, sheet_name="Stundenplan")
-            worksheet = writer.sheets["Stundenplan"]
-            for idx, col in enumerate(df.columns, start=1):
-                max_len = max(df[col].astype(str).map(len).max() if not df.empty else 0, len(str(col))) + 2
-                col_letter = chr(64 + idx) if idx <= 26 else None
-                if col_letter:
-                    worksheet.column_dimensions[col_letter].width = min(max_len, 80)
+            _write_schedule_sheet(writer, df, "Stundenplan")
+            if not df.empty:
+                _write_schedule_sheet(writer, by_module, "Nach Modul")
     except Exception as e:
-        # This catches failures anywhere in the block above, not just the
-        # column-width tuning - including df.to_excel() itself. Falling
-        # back to a plain, unstyled write is deliberate (a working
-        # spreadsheet with default column widths beats no file at all), but
-        # doing so completely silently would hide a real bug in the primary
-        # path forever - it's worth a log line even though the user still
-        # gets a usable file either way.
+        # A working spreadsheet with default formatting beats no file at
+        # all, but doing this silently would hide a real bug in the primary
+        # path forever - hence the log line.
         logger.warning(f"openpyxl-based Excel export failed, falling back to a plain writer: {e}")
         output = io.BytesIO()
         with pd.ExcelWriter(output) as writer:
             df.to_excel(writer, index=False, sheet_name="Stundenplan")
 
-    processed_data = output.getvalue()
-    return processed_data
+    return output.getvalue()
 
 
 def generate_ics_download(
     schedule_data: Iterable,
     calendar_name: str = "ZHAW Planner",
     fallback_date: date | None = None,
+    undecided_courses: Iterable[str] = (),
 ) -> bytes:
     """
     Create an ICS calendar payload from the currently selected modules.
@@ -341,6 +476,8 @@ def generate_ics_download(
     colors (Outlook, Apple Calendar) can auto-color by course.
     """
     modules = list(schedule_data)
+    slot_keys = multi_slot_exam_keys(modules)
+    undecided = {c for c in undecided_courses if c}
 
     def _sort_key(m: Any) -> tuple:
         sort_date = getattr(m, "datum", None) or fallback_date or date.max
@@ -357,7 +494,7 @@ def generate_ics_download(
         "METHOD:PUBLISH",
         f"X-WR-CALNAME:{_escape_ics_text(calendar_name)}",
         "X-WR-TIMEZONE:Europe/Zurich",
-        f"X-WR-CALDESC:{_escape_ics_text('Persoenlicher Stundenplan-Export aus dem ZHAW MSc Psychology Planer.')}",
+        f"X-WR-CALDESC:{_escape_ics_text('Persoenlicher Stundenplan-Export aus dem ZHAW MSc Psychology Planer. ' + CALENDAR_DISCLAIMER)}",
     ]
     lines = [_fold_ics_line(entry) for entry in header_lines]
 
@@ -376,8 +513,9 @@ def generate_ics_download(
         is_exam = bool(getattr(module, "ist_pruefung", False))
 
         location = _clean_field(getattr(module, "raum", None)) or ""
-        summary = _event_summary(module, has_date)
-        description = _event_description(module, has_date)
+        notes = module_notes(module, slot_keys, undecided)
+        summary = _event_summary(module, has_date, slot_open=NOTE_EXAM_SLOT in notes)
+        description = _event_description(module, has_date, notes)
 
         # Content-based UID (course + date + time) instead of a raw counter,
         # so re-exporting the same selection updates existing calendar

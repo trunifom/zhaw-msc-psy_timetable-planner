@@ -92,7 +92,7 @@ try:
     from data_loader import load_schedule_from_dataframe, DataLoaderError
     from scheduler import find_time_conflicts, find_critical_first_session_conflicts, is_same_course
     from models import ZHAWModule
-    from export import prepare_timetable_for_export, generate_excel_download, generate_ics_download
+    from export import prepare_timetable_for_export, generate_excel_download, generate_ics_download, multi_slot_exam_keys
     MODULES_AVAILABLE = True
     # Streamlit re-executes this whole script on every user interaction, but
     # `logger` itself (fetched via logging.getLogger) is a singleton that
@@ -159,7 +159,7 @@ st.set_page_config(
     page_title=get_text(st.session_state.get("ui_language", "de"), "app.page_title"),
     page_icon="🎓",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
 
 # `ui_theme` must exist in session_state BEFORE the CSS below is generated
@@ -431,6 +431,12 @@ def _inject_design_system_css() -> None:
         input::placeholder, textarea::placeholder {{
             color: var(--zp-text-muted) !important;
         }}
+        /* The select/multiselect's own (tiny, empty) text input sits ON TOP of
+           the first chip; with the opaque input background above it hid the
+           first ~18px of that chip ("ruppe A" instead of "Gruppe A"). */
+        [data-baseweb="select"] input {{
+            background: transparent !important;
+        }}
         [data-baseweb="popover"], [data-baseweb="menu"] {{
             background: var(--zp-surface) !important;
         }}
@@ -515,15 +521,70 @@ def _inject_design_system_css() -> None:
             color: var(--zp-text) !important;
         }}
 
-        /* --- Tabs: active tab gets the accent color as an underline,
-           making "where am I" unambiguous at a glance. --------------- */
-        div[data-testid="stTabs"] button {{
-            color: var(--zp-text-muted) !important;
+        /* --- Tabs: must read as clickable tabs even without icons (pilot
+           feedback: plain text labels did not look like a navigation).
+           Every tab is a bordered, rounded "file-card" button; the active
+           one is filled with the accent color, the strip sits on an accent
+           baseline. Hover/focus states make "you can click this" visible. --- */
+        div[data-testid="stTabs"] [role="tablist"] {{
+            gap: 0.35rem;
+            border-bottom: 2px solid var(--zp-accent);
         }}
-        div[data-testid="stTabs"] button[aria-selected="true"] {{
+        div[data-testid="stTabs"] [data-baseweb="tab-highlight"],
+        div[data-testid="stTabs"] [data-baseweb="tab-border"],
+        div[data-testid="stTabs"] .react-aria-SelectionIndicator {{
+            display: none !important;
+        }}
+        div[data-testid="stTabs"] [role="tab"] {{
+            background: var(--zp-surface) !important;
+            border: 1px solid var(--zp-border-strong) !important;
+            border-bottom: none !important;
+            border-radius: 10px 10px 0 0 !important;
+            padding: 0.55rem 1.15rem !important;
+            height: auto !important;
             color: var(--zp-text) !important;
-            border-bottom: 2px solid var(--zp-accent) !important;
+            cursor: pointer;
+            transition: background 0.12s ease;
         }}
+        div[data-testid="stTabs"] [role="tab"] p {{
+            color: inherit !important;
+            font-weight: 600;
+        }}
+        div[data-testid="stTabs"] [role="tab"]:hover {{
+            background: var(--zp-surface-hover) !important;
+        }}
+        div[data-testid="stTabs"] [role="tab"][aria-selected="true"] {{
+            background: var(--zp-accent) !important;
+            border-color: var(--zp-accent) !important;
+            color: var(--zp-accent-text) !important;
+        }}
+        div[data-testid="stTabs"] [role="tab"]:focus-visible {{
+            outline: 2px solid var(--zp-accent);
+            outline-offset: 2px;
+        }}
+
+        /* Keep the main tab strip in view while scrolling (pilot feedback:
+           "Konfliktanalyse versteckt sich ganz oben"). Opaque so content does
+           not show through. */
+        div.st-key-main_tabs [data-baseweb="tab-list"],
+        div.st-key-main_tabs [role="tablist"] {{
+            position: sticky;
+            top: 3.75rem;
+            z-index: 50;
+            background: var(--zp-bg);
+        }}
+        #zp-step3-preview {{ scroll-margin-top: 7rem; }}
+        a.zp-next-link {{
+            display: inline-block;
+            margin: 0.25rem 0 0.5rem 0;
+            padding: 0.45rem 1rem;
+            border-radius: 8px;
+            background: var(--zp-accent);
+            color: #ffffff !important;
+            font-weight: 700;
+            text-decoration: none !important;
+        }}
+        a.zp-next-link:hover {{ filter: brightness(1.12); }}
 
         .stDataFrame, .stDataEditor {{
             border-radius: 12px;
@@ -580,6 +641,23 @@ def _inject_design_system_css() -> None:
            hint, "?" help icons) were nearly invisible on the dark surface. */
         [data-testid="stFileUploaderDropzoneInstructions"],
         [data-testid="stFileUploaderDropzoneInstructions"] * {{ color: var(--zp-text-muted) !important; }}
+        /* Prominent upload dropzone (pilot feedback: the uploader was hard to
+           find). Accent-colored dashed frame + tinted surface, both themed
+           via tokens so it works in light and dark mode. */
+        div[class*="st-key-zp-card-upload"] {{
+            border-color: var(--zp-accent) !important;
+            border-width: 2px !important;
+        }}
+        div[class*="st-key-zp-card-upload"] [data-testid="stFileUploaderDropzone"] {{
+            border: 2px dashed var(--zp-accent) !important;
+            background: var(--zp-info-bg) !important;
+            padding: 1.6rem 1rem !important;
+        }}
+        div[class*="st-key-zp-card-upload"] [data-testid="stFileUploaderDropzone"] button {{
+            background: var(--zp-accent) !important;
+            color: #ffffff !important;
+            border-color: var(--zp-accent) !important;
+        }}
         [data-testid="stTooltipIcon"],
         [data-testid="stTooltipIcon"] svg {{ color: var(--zp-text-muted) !important; opacity: 1 !important; }}
 
@@ -937,7 +1015,6 @@ def card(key: str, icon: str = "", title: str = "", subtitle: str = ""):
             subtitle_html = f'<span class="zp-card-subtitle">{subtitle}</span>' if subtitle else ""
             st.markdown(
                 f'<div class="zp-card-header">'
-                f'<span class="zp-card-icon">{icon}</span>'
                 f'<span class="zp-card-title">{title}</span>'
                 f'{subtitle_html}'
                 f'</div>',
@@ -1010,7 +1087,7 @@ def _render_survey_widget() -> None:
     st.markdown(
         f"""
         <details class="zp-feedback zp-survey">
-            <summary title="{escape(t('survey.tab_label'), quote=True)}" aria-label="{escape(t('survey.tab_label'), quote=True)}">📋 <span class="zp-survey-label">{escape(t('survey.tab_label'))}</span></summary>
+            <summary title="{escape(t('survey.tab_label'), quote=True)}" aria-label="{escape(t('survey.tab_label'), quote=True)}"><span class="zp-survey-label">{escape(t('survey.tab_label'))}</span></summary>
             <div class="zp-feedback-panel">
                 <div class="zp-feedback-title">{escape(t('survey.title'))}</div>
                 <div class="zp-feedback-text">{escape(t('survey.instructions'))}</div>
@@ -1162,6 +1239,7 @@ def _recompute_combined_modules() -> None:
         list(st.session_state.get("processed_modules_main") or [])
         + list(st.session_state.get("processed_modules_zusatz") or [])
     )
+    st.session_state.variant_overrides = _family_variant_overrides(st.session_state.processed_modules)
     st.session_state.conflicts = find_time_conflicts(st.session_state.processed_modules)
 
 
@@ -1232,7 +1310,7 @@ def handle_file_upload(uploaded_file: Any, ist_zusatzmodul: bool = False) -> Non
             # schedule, without ever re-ticking the checkbox (see the bug
             # this fixes at the other three reset sites in this file).
             st.session_state.planning_finalized = False
-            st.toast(t("upload.success"), icon="✅")
+            st.toast(t("upload.success"), icon=":material/check_circle:")
             _warn_if_rows_dropped(load_stats)
             _warn_if_dates_missing(st.session_state[modules_key])
             return
@@ -1277,7 +1355,7 @@ def handle_file_upload(uploaded_file: Any, ist_zusatzmodul: bool = False) -> Non
                 # See the comment at the CSV branch above for why this reset
                 # is needed here too.
                 st.session_state.planning_finalized = False
-                st.toast(t("upload.success_sheet", sheet_name=sheet_name), icon="✅")
+                st.toast(t("upload.success_sheet", sheet_name=sheet_name), icon=":material/check_circle:")
                 _warn_if_rows_dropped(load_stats)
                 _warn_if_dates_missing(st.session_state[modules_key])
                 return
@@ -1337,6 +1415,9 @@ def _warn_if_rows_dropped(stats: dict) -> None:
     dropped = int(stats.get("dropped_rows", 0) or 0)
     if dropped:
         st.warning(t("upload.rows_dropped", count=dropped))
+    duplicates = int(stats.get("duplicate_rows", 0) or 0)
+    if duplicates:
+        st.caption(t("upload.duplicates_removed", count=duplicates))
 
 
 def _warn_if_dates_missing(modules: List) -> None:
@@ -1384,8 +1465,9 @@ def render_export_section(modules: List) -> None:
     try:
         with st.spinner(t("export.spinner")):
             # 1. Daten über die Business-Logik (export.py) transformieren
-            export_data = prepare_timetable_for_export(modules)
-            
+            undecided_courses = _undecided_group_courses(modules, st.session_state.get("processed_modules") or [])
+            export_data = prepare_timetable_for_export(modules, undecided_courses=undecided_courses)
+
             # 2. Binären Excel-Stream generieren
             excel_bytes = generate_excel_download(export_data)
             semester_start, _semester_end = _semester_date_bounds(
@@ -1395,6 +1477,7 @@ def render_export_section(modules: List) -> None:
                 modules,
                 calendar_name=t("export.calendar_name"),
                 fallback_date=semester_start,
+                undecided_courses=undecided_courses,
             )
 
             # 3. Streamlit Download-Widget rendern
@@ -1414,9 +1497,11 @@ def render_export_section(modules: List) -> None:
                 help=t("export.download_ics_help"),
             )
 
-            undecided_courses = _undecided_group_courses(modules, st.session_state.get("processed_modules") or [])
             if undecided_courses:
                 st.warning(t("export.groups_undecided_warning", courses=", ".join(undecided_courses)))
+            slot_exam_courses = sorted({k[0] for k in multi_slot_exam_keys(modules) if k[0]})
+            if slot_exam_courses:
+                st.caption(t("export.exam_slots_note", courses=", ".join(slot_exam_courses)))
             modules_without_date = sum(1 for m in modules if getattr(m, "datum", None) is None)
             st.caption(t("export.ics_summary", count=len(modules)))
             if modules_without_date:
@@ -1476,6 +1561,20 @@ def _blocking_weekday_keys() -> list[str]:
     return _weekday_keys_in_order()[:5]
 
 
+def _is_regular_module_row(module: Any) -> bool:
+    """A row of a real module (has a Modul-Nr) as opposed to a stand-alone
+    event such as "Diplomfeier Master" (22.09.) or "Studierendenkongress"
+    (FS27 "Spezialtermin" rows have no Modul-Nr)."""
+    return bool(str(getattr(module, "modul_nr", "") or "").strip())
+
+
+def _count_modules(modules: List[Any]) -> int:
+    """Number of modules in `modules` for the "N Module" figures: stand-alone
+    events do not count as modules (unless nothing else is there)."""
+    regular = [m for m in modules if _is_regular_module_row(m)]
+    return len({_module_group_key(m) for m in (regular or modules)})
+
+
 def _semester_date_bounds(modules: List[Any]) -> tuple[date | None, date | None]:
     """Return (earliest, latest) date among all dated schedule rows.
     Used to bound date_input widgets (so students can't pick an absence date
@@ -1483,7 +1582,12 @@ def _semester_date_bounds(modules: List[Any]) -> tuple[date | None, date | None]
     without a concrete date (getattr(m, "datum", None) is None - e.g.
     recurring weekly slots with no fixed calendar date) are ignored; returns
     (None, None) if no row has a date at all."""
-    dates = sorted({m.datum for m in modules if getattr(m, "datum", None) is not None})
+    # Stand-alone events decide nothing about the semester: FS27's "Diplomfeier
+    # Master" on 22.09. made it "22.02.2027 bis 22.09.2027" instead of ending
+    # end of June (date pickers, "available semester data" line).
+    regular = [m for m in modules if _is_regular_module_row(m) and getattr(m, "datum", None) is not None]
+    source = regular or modules
+    dates = sorted({m.datum for m in source if getattr(m, "datum", None) is not None})
     if not dates:
         return (None, None)
     return (dates[0], dates[-1])
@@ -2048,6 +2152,24 @@ def _module_to_row(module: Any, module_id: int) -> dict:
     }
 
 
+def _lecturer_names(module: Any) -> list[str]:
+    """Individual lecturer names of one row: the export joins several people
+    with "&" or ";" ("Zirkler Michael & Vetter Ariane", "A; B; C")."""
+    raw = str(getattr(module, "dozierende", "") or "").strip()
+    if not raw or raw.upper() == "N/A":
+        return []
+    return [name.strip() for name in re.split(r"\s*[;&]\s*", raw) if name.strip()]
+
+
+def _ects_column(df: pd.DataFrame) -> Any:
+    """Column config of the ECTS column: hidden (None) when the source file
+    carries no ECTS at all (the loader then fills 0 - FS27 has none), so a
+    column of zeros does not claim that every course is worth 0 credits."""
+    if c("ects") in df.columns and (pd.to_numeric(df[c("ects")], errors="coerce").fillna(0) != 0).any():
+        return st.column_config.NumberColumn(c("ects"), width="small")
+    return None
+
+
 def _split_course_variant(course_name: str) -> tuple[str, str, bool]:
     """
     Split a raw course title into (base_title, variant_label, is_exam).
@@ -2136,41 +2258,66 @@ def _split_course_variant(course_name: str) -> tuple[str, str, bool]:
     # "Prüfung" ("pruefung"/"prufung"/"pruefung"); listed once each (an
     # earlier version listed "uef" twice, a harmless but confusing copy-paste
     # duplicate - removed here).
-    exam_pattern = r"\s*[/\-]\s*pr(?:u|ue|uef|uf|ü)fung\s*$"
+    # "Nachweis" (FS27: "F13-1 ... / Nachweis") is an exam-like assessment
+    # date and is treated like "Prüfung".
+    exam_pattern = r"\s*[/\-]\s*(?:pr(?:u|ue|uef|uf|ü)fung|(?:leistungs)?nachweis)\s*$"
     if re.search(exam_pattern, name, flags=re.IGNORECASE):
         is_exam = True
         variant_parts.append("PRUEFUNG")
         name = re.sub(exam_pattern, "", name, flags=re.IGNORECASE).strip()
 
-    variant_pattern = (
-        r"\s*[/\-]\s*("
+    # Recognized group/run markers. "Teilklasse" (A11-6) is the same idea as
+    # "Halbklasse", "Gr." (A11-3/-4 "Supervision Gr. A", AFK "GR. A") the same
+    # as "Gruppe" - and is normalized to it below so the same group reads the
+    # same in every component.
+    variant_core = (
         r"ganzklasse|"
-        r"halbklasse\s+\d+|"
-        r"gruppe\s+[a-z0-9][a-z0-9\s&+\-]*|"
+        r"(?:halb|teil)klasse\s+\d+|"
+        r"(?:gruppe\s+|gr\.\s*)[a-z0-9][a-z0-9\s&+\-]*|"
+        r"gruppen\s+[a-z0-9](?![a-z0-9])|"  # HS26 "Durchführung 1 / Gruppen C" - single label only, never "Gruppen und Teams"
         r"tk\d+\s+gruppe\s+[a-z](?:\s*&\s*gruppe\s*[a-z])?|"
         r"durchf(?:u|ue|ü)hrung\s*\d+"
-        r")\s*$"
     )
+    # Separator may be "/", "-", ":" or "_" (FS27: "Suchtberatung: GANZKLASSE",
+    # "... Erwachsene _ Gruppe D").
+    variant_pattern = r"\s*[/\-:_]\s*(" + variant_core + r")\s*$"
     # Real-data case (ZHAW MSc "DIG1-2"): "... Digitalisierung Gruppe A" -
-    # the group label follows the title with a plain space, no "/" or "-".
+    # the group label follows the title with a plain space, no separator.
     # Deliberately narrow (single letter or 1-2 digit number at the very end
     # of the title) so that ordinary titles that merely contain the word
     # "Gruppe" (e.g. "Gruppe der Primaten") are never cut apart.
-    space_variant_pattern = r"\s+((?:gruppe|halbklasse)\s+(?:[a-z]|\d{1,2}))\s*$"
+    space_variant_pattern = r"\s+((?:gruppen?\s+|gr\.\s*|halbklasse\s+|teilklasse\s+)(?:[a-z]|\d{1,2})|ganzklasse)\s*$"
+    # A trailing parenthetical only ANNOTATES a group ("Gruppe A (AAI)",
+    # "Halbklasse 1 (Präsentation Nachweise)"): look through it, so the row
+    # still belongs to that group. Parentheses after anything else stay part
+    # of the title ("Kolloquium (ohne Nachweis)").
+    paren_tail = r"\s*\([^()]{1,60}\)\s*$"
+
+    def _find_variant(text: str):
+        for pattern in (variant_pattern, space_variant_pattern):
+            found = re.search(pattern, text, flags=re.IGNORECASE)
+            if found:
+                return pattern, found, text
+        if re.search(paren_tail, text):
+            inner = re.sub(paren_tail, "", text, count=1)
+            for pattern in (variant_pattern, space_variant_pattern):
+                found = re.search(pattern, inner, flags=re.IGNORECASE)
+                if found:
+                    return pattern, found, inner
+        return None
+
     while True:
-        active_pattern = variant_pattern
-        match = re.search(active_pattern, name, flags=re.IGNORECASE)
-        if not match:
-            active_pattern = space_variant_pattern
-            match = re.search(active_pattern, name, flags=re.IGNORECASE)
-        if not match:
+        hit = _find_variant(name)
+        if hit is None:
             break
-        variant_text = match.group(1).strip()
+        active_pattern, match, source_text = hit
+        variant_text = re.sub(r"\s+", " ", match.group(1).strip().upper())
+        variant_text = re.sub(r"^(?:GR\.\s*|GRUPPEN\s+)", "GRUPPE ", variant_text)
         # Insert at the front: suffixes are discovered right-to-left (each
         # loop iteration strips the current rightmost suffix), but should be
         # displayed in their original left-to-right order.
-        variant_parts.insert(0, variant_text.upper())
-        name = re.sub(active_pattern, "", name, count=1, flags=re.IGNORECASE).strip()
+        variant_parts.insert(0, variant_text)
+        name = re.sub(active_pattern, "", source_text, count=1, flags=re.IGNORECASE).strip()
 
     base = name.strip("-/ ") or raw
     variant = " | ".join(variant_parts)
@@ -2224,38 +2371,268 @@ def _module_group_key(module: Any) -> str:
 
 def _module_group_display(module_key: str, modules: List[Any]) -> str:
     """Human-readable group label for module-level selection: just the base
-    course title for name-derived (BASIS::) keys, or "<Modul-Nr> - <base
-    title>" when a real module number is available, so the number stays
-    visible for students cross-referencing the official course catalog."""
+    course title for name-derived (BASIS::) keys, or "<Modul-Nr> - <titles>"
+    when a real module number is available, so the number stays visible for
+    students cross-referencing the official course catalog. A module has no
+    title of its own in the export, only its courses do: one course ->
+    its title (code not repeated); several -> their titles side by side, so
+    "A11" no longer looks like it IS "Beratung bei problematischem
+    Medienumgang"."""
     if module_key.startswith("BASIS::"):
         base, _, _ = _split_course_variant(modules[0].modulname)
         return base
-    base, _, _ = _split_course_variant(modules[0].modulname)
-    return f"{module_key} - {base}"
+    by_course: dict[str, list[str]] = {}
+    for module in modules:
+        base = _split_course_variant(module.modulname)[0]
+        by_course.setdefault(_module_course_family_key(module), []).append(base)
+    titles = []
+    for course_key in sorted(by_course):
+        bases = by_course[course_key]
+        shortest = min(bases, key=len)
+        # parallel offerings ("Kolloquium Allgemein", "Kolloquium Institut ...")
+        # share a title start: use that instead of one arbitrary row's title
+        common: list[str] = []
+        for tokens in zip(*[b.split() for b in set(bases)]):
+            if len(set(tokens)) != 1:
+                break
+            common.append(tokens[0])
+        title = " ".join(common) if len(set(bases)) > 1 and len(common) >= 2 else shortest
+        titles.append(_strip_code_prefix(title, course_key).strip(" -:/"))
+    label = " · ".join(dict.fromkeys(t_ for t_ in titles if t_))
+    return f"{module_key} - {_truncate_text(label, 80)}" if label else module_key
+
+
+# Variant labels that are NOT a choice but sessions every group attends
+# ("STANDARD" = no group suffix, "GANZKLASSE" = the whole class together).
+_COMMON_VARIANTS = ("STANDARD", "GANZKLASSE")
 
 
 def _selectable_group_names(variant_names: list[str]) -> list[str]:
     """
     The variant labels of one course component a student can pick between.
-    "STANDARD" (= no group suffix) is dropped as soon as at least two REAL
-    groups exist next to it - those rows are sessions common to all groups
-    (see render_guided_planning); with fewer real groups nothing is dropped
-    (behaves exactly as before).
+    Common labels (see _COMMON_VARIANTS: no suffix / "Ganzklasse") are
+    dropped as soon as at least two REAL groups exist next to them - those
+    rows are sessions common to all groups (see render_guided_planning). With
+    fewer real groups nothing is dropped (unchanged behaviour), EXCEPT when
+    there is no real group at all: then there is nothing to choose.
     """
-    real = [v for v in variant_names if v != "STANDARD"]
-    return real if len(real) >= 2 and "STANDARD" in variant_names else list(variant_names)
+    real = [v for v in variant_names if v not in _COMMON_VARIANTS]
+    if not real:
+        return []
+    has_common = any(v in _COMMON_VARIANTS for v in variant_names)
+    return real if len(real) >= 2 and has_common else list(variant_names)
+
+
+def _variant_display_name(variant: str) -> str:
+    """Label of a variant in the UI: the technical "STANDARD" becomes plain
+    text, group markers read as words ("Gruppe A" not "GRUPPE A"); labels
+    taken from a title (a lecturer, an institute) keep their own spelling."""
+    if variant == "STANDARD":
+        return t("guided.variant_standard")
+    if variant.isupper() and _variant_dimension(variant) != "GRUPPE" or variant.startswith("GRUPPE "):
+        return variant.title()
+    return variant
+
+
+def _variant_dimension(part: str) -> str:
+    """Which kind of choice a variant part is ("Durchführung 1/2", "Halbklasse
+    1/2", "Teilklasse 1-3", otherwise a group). Independent kinds can sit in
+    ONE course (FS27 A11-4: Halbklasse x Supervisionsgruppe; HS26 EF12-1:
+    Durchführung x Gruppe) and must be chosen separately."""
+    head = part.upper()
+    for dim in ("HALBKLASSE", "TEILKLASSE"):
+        if head.startswith(dim):
+            return dim
+    if head.startswith("DURCHF"):
+        return "DURCHFÜHRUNG"
+    return "GRUPPE"
+
+
+def _variant_parts(module: Any) -> list[tuple[str, str]]:
+    """The (dimension, value) choices a row belongs to: its variant parts
+    without the exam marker and without "Ganzklasse" (= everybody, so no
+    choice). A row without any part is common to all groups."""
+    parts = [p.strip() for p in _module_variant(module).split(" | ") if p.strip()]
+    return [(_variant_dimension(p), p) for p in parts if p.upper() not in ("PRUEFUNG", "GANZKLASSE")]
+
+
+def _component_group_dimensions(rows: List[Any]) -> dict[str, list[str]]:
+    """Per kind of choice, the values a student can pick between inside one
+    course component - only kinds with at least two values (with one value
+    there is nothing to choose)."""
+    values: dict[str, set[str]] = {}
+    for row in rows:
+        for dim, value in _variant_parts(row):
+            values.setdefault(dim, set()).add(value)
+    return {dim: sorted(vals) for dim, vals in sorted(values.items()) if len(vals) >= 2}
+
+
+def _family_variant_overrides(modules: List[Any]) -> dict[tuple[str, str, str], str]:
+    """
+    Group markers that live in the TITLE but not in the "Gruppe A" vocabulary
+    of _split_course_variant (real FS27 cases): "ZRM-Grundkurs ... (Tamara
+    Schneider)" / "(Maike Vogel)", "Forschungsplanung - Qualitativ (Mugier)"
+    / "- Quantitativ (Ulrich)", "Kolloquium Institut für Mental Health" ...
+    Without this every such parallel offering is bundled into one
+    "STANDARD" variant and the student gets ALL of them.
+
+    Per course (Kurs-Nr): the non-exam rows WITHOUT a recognized marker are
+    compared with all rows' titles; what follows the common title prefix
+    (whole words) becomes the row's variant label. Only applied when at least
+    TWO different labels exist - a single extra title ("... - Fragestunde
+    freiwillig") is just an extra session, not a group choice. Returns
+    {(Modul-Nr, Kurs-Nr, modulname): label}.
+    """
+    by_course: dict[tuple[str, str, bool], list[Any]] = {}
+    for module in modules:
+        identity = _course_identity(module)
+        if identity[1] and not _is_exam_row(module):
+            by_course.setdefault(identity, []).append(module)
+
+    paren_end = re.compile(r"\s*\([^()]*\)\s*$")
+    overrides: dict[tuple[str, str, str], str] = {}
+    for rows in by_course.values():
+        split = {m.modulname: _split_course_variant(m.modulname) for m in rows}
+        bases = {base for base, _, _ in split.values()}
+        plain_bases = sorted({base for base, variant, _ in split.values() if not variant})
+        if len(bases) < 2 or not plain_bases:
+            continue
+        prefix: list[str] = []
+        for tokens in zip(*[b.split() for b in bases]):
+            if len(set(tokens)) != 1:
+                break
+            prefix.append(tokens[0])
+        prefix_text = " ".join(prefix)
+        if len(prefix) < 2 or len(prefix_text) < 0.4 * min(len(b) for b in bases):
+            continue
+        labels = {base: base[len(prefix_text):].strip(" -/:_") for base in plain_bases}
+        # A parenthetical every labelled title ends with ("(ohne Nachweis)")
+        # is a shared annotation, not part of the group name.
+        tails = {paren_end.search(v).group(0).strip() for v in labels.values() if v and paren_end.search(v)}
+        if len(tails) == 1 and all(v.endswith(next(iter(tails))) for v in labels.values() if v):
+            tail = next(iter(tails))
+            labels = {k: (v[: -len(tail)].strip(" -/:_") if v else v) for k, v in labels.items()}
+        distinct = {v for v in labels.values() if v}
+        if len(distinct) < 2 or any(len(v) > 60 for v in distinct):
+            continue
+        for module in rows:
+            base, variant, _ = split[module.modulname]
+            if variant or not labels.get(base):
+                continue
+            label = labels[base].strip()
+            if label.startswith("(") and label.endswith(")") and label.count("(") == 1:
+                label = label[1:-1].strip()  # "(Maike Vogel)" -> "Maike Vogel"; "Qualitativ (Mugier)" stays
+            overrides[(str(module.modul_nr or ""), str(module.kurs_nr or ""), module.modulname)] = label
+    return overrides
+
+
+def _module_variant(module: Any) -> str:
+    """Variant label of one row ("" = none): the title marker of
+    _split_course_variant(), or the family-level label of
+    _family_variant_overrides() computed for the current upload."""
+    _, variant, _ = _split_course_variant(module.modulname)
+    if variant:
+        return variant
+    overrides = st.session_state.get("variant_overrides") or {}
+    return overrides.get(
+        (str(getattr(module, "modul_nr", "") or ""), str(getattr(module, "kurs_nr", "") or ""), module.modulname), ""
+    )
 
 
 def _module_variant_label(module: Any) -> str:
     """Return the normalized variant label used to decide, within one course
     family (see _module_course_family_key), whether rows are interchangeable
     alternatives. "STANDARD" is used as the label when a row has no
-    recognizable variant suffix at all (see render_guided_planning: a family
-    with only one distinct variant label - including the "STANDARD" case -
-    is treated as mandatory/auto-included, whereas 2+ distinct labels mean
-    the student must actively choose one, e.g. Gruppe A vs. Gruppe B)."""
-    _, variant, _ = _split_course_variant(module.modulname)
-    return variant or "STANDARD"
+    recognizable variant at all (see render_guided_planning: a family with
+    only one distinct variant label - including the "STANDARD" case - is
+    treated as mandatory/auto-included, whereas 2+ distinct labels mean the
+    student must actively choose one, e.g. Gruppe A vs. Gruppe B)."""
+    return _module_variant(module) or "STANDARD"
+
+
+def _strip_code_prefix(title: str, code: str) -> str:
+    """Remove a leading course/module code from a title ("A11-1 Beratung" ->
+    "Beratung", also for "AS 2-1" vs. code "AS2-1") - the code is shown
+    separately, repeating it reads as a duplicate."""
+    chars = [re.escape(ch) for ch in str(code) if ch not in " -"]
+    if not chars:
+        return title
+    pattern = r"^\s*" + r"[\s\-]*".join(chars) + r"[\s:.\-–]*"
+    stripped = re.sub(pattern, "", title, count=1, flags=re.IGNORECASE).strip()
+    # The export sometimes carries another course's code in the title (FS27:
+    # Kurs-Nr EF11-2 titled "EF11-1 Erziehungs- ..."): drop any code-shaped start.
+    stripped = re.sub(r"^[A-Za-z]{1,6}\s?\d+-\d+[\s:.\-–]+", "", stripped, count=1).strip()
+    return stripped or title
+
+
+def _component_display_label(fam_key: str, fam_items: List[Any], max_len: int = 60) -> str:
+    """
+    Human-readable name of one course component inside a module, e.g.
+    "A11-3 · Digitale Beratungsmethoden" (Kurs-Nr + the shortest base title
+    of its rows, i.e. without group/"Supervision" additions, without the
+    Kurs-Nr repeated) instead of the bare internal family key ("A11-3", or
+    "BASIS::..." when the source has no Kurs-Nr). Used for the component
+    checkbox and the component table so every component reads the same way.
+    """
+    bases = [_split_course_variant(m.modulname)[0] for m in fam_items]
+    base = min(bases, key=len) if bases else ""
+    if str(fam_key).startswith("BASIS::"):
+        return _truncate_text(base, max_len) or str(fam_key)[len("BASIS::"):]
+    base = _truncate_text(_strip_code_prefix(base, fam_key), max_len)
+    return f"{fam_key} · {base}" if base else str(fam_key)
+
+
+def _component_selected_rows(rows: List[Any], included: bool, chosen_by_dim: dict[str, list[str]]) -> list[Any]:
+    """
+    Session rows one course component contributes to the selection (pure
+    helper, unit-tested): nothing when the component is excluded; otherwise
+    every row whose group choices are all among the chosen ones. A row
+    without a group part (common session, "Ganzklasse") is always kept, and
+    a kind of choice that was not offered (fewer than two values) never
+    filters.
+    """
+    if not included:
+        return []
+    return [
+        row
+        for row in rows
+        if all(value in chosen_by_dim.get(dim, [value]) for dim, value in _variant_parts(row))
+    ]
+
+
+def _component_status_badge(
+    dims: dict[str, list[str]], chosen_by_dim: dict[str, list[str]], included: bool
+) -> str:
+    """
+    One-line status badge (markdown) of a course component in the module
+    card: icon + words, never colour alone. Excluded -> grey; some kind of
+    choice still has ALL values (= "my group is not known yet", nothing was
+    picked, everything stays in) -> orange; every kind narrowed down -> green
+    with the chosen names.
+    """
+    if not included:
+        return ":gray-badge[" + t("guided.status_excluded") + "]"
+    if any(len(chosen_by_dim[dim]) == len(values) for dim, values in dims.items()):
+        return ":orange-badge[" + t("guided.status_group_open") + "]"
+    names = _truncate_text(
+        ", ".join(_variant_display_name(v) for dim in dims for v in chosen_by_dim[dim]), 60
+    )
+    return ":green-badge[" + t("guided.status_group_set", groups=names) + "]"
+
+
+def _multi_slot_exam_courses(exam_rows: List[Any]) -> list[str]:
+    """
+    Kurs-Nr of courses with SEVERAL exam rows of the very same title (FS27
+    OEB11-1: six half-day exam slots on three days, A11-5: morning and
+    afternoon). The source does not say whether all of them apply or whether
+    students are assigned ONE slot, so the app keeps them all and only
+    flags it - the student confirms the real slot in the official plan.
+    """
+    counts: dict[tuple[str, str], int] = {}
+    for row in exam_rows:
+        key = (_module_course_family_key(row), row.modulname)
+        counts[key] = counts.get(key, 0) + 1
+    return sorted({fam.replace("BASIS::", "") for (fam, _), n in counts.items() if n >= 2})
 
 
 def _has_undistinguished_parallel_offerings(items: List[Any]) -> bool:
@@ -2339,7 +2716,9 @@ def _module_label(module: Any) -> str:
     catalog numbers."""
     modul_nr = str(getattr(module, "modul_nr", "") or "").strip()
     kurs_nr = str(getattr(module, "kurs_nr", "") or "").strip()
-    base = str(getattr(module, "modulname", "") or "").strip()
+    # FS27 titles already start with their Kurs-Nr ("A11-1 Beratung ..."):
+    # repeating it gave "A11-1 - A11-1 Beratung ..." in legends and tables.
+    base = _strip_code_prefix(str(getattr(module, "modulname", "") or "").strip(), kurs_nr or modul_nr)
     if modul_nr and kurs_nr:
         return f"{modul_nr} / {kurs_nr} - {base}"
     if modul_nr:
@@ -2372,7 +2751,7 @@ def _module_legend_label(module: Any, max_len: int = 28) -> str:
     - only the on-screen legend/axis text is shortened here."""
     modul_nr = str(getattr(module, "modul_nr", "") or "").strip()
     kurs_nr = str(getattr(module, "kurs_nr", "") or "").strip()
-    base = _truncate_text(getattr(module, "modulname", "") or "", max_len)
+    base = _truncate_text(_strip_code_prefix(str(getattr(module, "modulname", "") or ""), kurs_nr or modul_nr), max_len)
     if kurs_nr and kurs_nr != modul_nr:
         return f"{kurs_nr} - {base}"
     if modul_nr:
@@ -2497,7 +2876,7 @@ def _course_identity(module: Any) -> tuple[str, str, bool]:
 def _partner_label(module: Any) -> str:
     """Short 'KURS-NR Gruppe A' label for the 'collides with' column."""
     kurs_nr = _course_identity(module)[1] or _split_course_variant(module.modulname)[0]
-    variant = _split_course_variant(module.modulname)[1]
+    variant = _module_variant(module)
     return f"{kurs_nr} {variant.title()}".strip() if variant else kurs_nr
 
 
@@ -2533,10 +2912,15 @@ def _undecided_group_courses(selected_modules: List[Any], all_modules: List[Any]
     selected_ids = {id(m) for m in selected_modules}
     result: list[str] = []
     for identity, variants in sorted(_selected_course_variants(selected_modules, all_modules).items()):
-        group_names = _selectable_group_names(sorted(variants))
-        if len(group_names) < 2 or set(group_names) == {"STANDARD"}:
+        rows = [m for items in variants.values() for m in items]
+        dims = _component_group_dimensions(rows)
+        if not dims:
             continue
-        if all(any(id(m) in selected_ids for m in variants[name]) for name in group_names):
+        if all(
+            any(id(m) in selected_ids and (dim, value) in _variant_parts(m) for m in rows)
+            for dim, values in dims.items()
+            for value in values
+        ):
             result.append(identity[1])
     return result
 
@@ -2567,7 +2951,7 @@ def _group_conflict_overview(selected_modules: List[Any], all_modules: List[Any]
             continue
         others = [m for m in selected_modules if _course_identity(m) != identity]
         first = next(iter(variants.values()))[0]
-        course_label = f"{identity[1]} - {_split_course_variant(first.modulname)[0]}"
+        course_label = f"{identity[1]} - {_strip_code_prefix(_split_course_variant(first.modulname)[0], identity[1])}"
         group_names = _selectable_group_names(sorted(variants))
         # Sessions without a group suffix next to real groups are common to
         # all groups: they are part of every group's schedule.
@@ -2635,29 +3019,70 @@ def _render_group_conflict_overview(selected_modules: List[Any], all_modules: Li
                 st.caption(t("conflicts.groups_free_hint", course=course_label, groups=", ".join(free_groups)))
 
 
-def _conflict_pair_sentences(conflicts: List[Tuple[Any, Any]]) -> list[dict[str, Any]]:
+def _conflict_pair_sentences(
+    conflicts: List[Tuple[Any, Any]], selected_modules: List[Any] | None = None
+) -> list[dict[str, Any]]:
     """
     One entry per unordered pair of courses that collide, for the plain-
     language list in the conflict tab: short labels (course code + short
     title, group suffix kept so "Gruppe A" vs "Gruppe B" stay distinct),
     number of colliding dates and up to 4 example dates. Sorted by number
     of colliding dates, most affected pair first.
+
+    `tentative` is True when one side is an exam that exists with several
+    dates under the same title (see export.multi_slot_exam_keys): the student
+    probably has only ONE of those slots, so the clash is only possible, not
+    certain. `selected_modules` supplies the rows that decide this; without
+    it only the conflicting rows themselves are looked at.
     """
 
     def _short(module: Any) -> str:
         label = _module_legend_label(module)
         return f"🎓 {label}" if getattr(module, "ist_zusatzmodul", False) else label
 
+    slot_keys = multi_slot_exam_keys(selected_modules if selected_modules is not None else [m for p in conflicts for m in p])
+
+    def _is_open_slot(module: Any) -> bool:
+        if not getattr(module, "ist_pruefung", False):
+            return False
+        course = str(getattr(module, "kurs_nr", "") or getattr(module, "modul_nr", "") or "").strip()
+        return (course, str(module.modulname).strip().lower()) in slot_keys
+
     pairs: dict[tuple[str, str], dict[str, Any]] = {}
     for left, right in conflicts:
         names = sorted([_short(left), _short(right)])
-        entry = pairs.setdefault((names[0], names[1]), {"a": names[0], "b": names[1], "dates": set()})
+        entry = pairs.setdefault(
+            (names[0], names[1]), {"a": names[0], "b": names[1], "dates": set(), "tentative": False}
+        )
         entry["dates"].add(_conflict_date_label(left))
+        entry["tentative"] = entry["tentative"] or _is_open_slot(left) or _is_open_slot(right)
     result = []
     for entry in pairs.values():
         dates = sorted(entry["dates"])
-        result.append({"a": entry["a"], "b": entry["b"], "count": len(dates), "dates": ", ".join(dates[:4])})
+        result.append(
+            {
+                "a": entry["a"],
+                "b": entry["b"],
+                "count": len(dates),
+                "dates": ", ".join(dates[:4]),
+                "tentative": entry["tentative"],
+            }
+        )
     return sorted(result, key=lambda e: (-e["count"], e["a"]))
+
+
+def _conflict_pair_line(pair: dict[str, Any]) -> str:
+    """Markdown bullet for one conflicting course pair; adds a 'might not apply' note for open exam slots."""
+    line = t(
+        "conflicts.plain_line_one" if pair["count"] == 1 else "conflicts.plain_line",
+        a=pair["a"],
+        b=pair["b"],
+        count=pair["count"],
+        dates=pair["dates"],
+    )
+    if pair.get("tentative"):
+        line += " " + t("conflicts.maybe_note")
+    return "- " + line
 
 
 def _semester_heatmap_figure(modules: List[Any], conflict_dates: set | None = None, color_scale: str = "Blues"):
@@ -3046,6 +3471,22 @@ def _module_short_code(module: Any) -> str:
 _SEMESTER_GRID_UNSELECTED_KEY = "__unselected__"
 
 
+def _semester_tile_hover(label: str, day: str, time_range: str, room: Any, partners: list[str]) -> str:
+    """
+    Tooltip of one tile in the semester preview grid (pilot feedback: too
+    much information at once): bold course name, one line "<weekday date> ·
+    <time>" with the room if there is one, and - only for tiles that
+    actually collide - one extra line naming the colliding course(s).
+    """
+    parts = [f"<b>{label}</b>", f"{day} · {time_range}"]
+    room_text = str(room or "").strip()
+    if room_text and room_text.upper() != "N/A":
+        parts.append(room_text)
+    if partners:
+        parts.append(f"⚠ {t('col.conflict_partners')}: {', '.join(partners)}")
+    return "<br>".join(parts)
+
+
 def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], color_sequence: list[str] | None = None):
     """
     Build a Plotly grid preview spanning the whole semester: one row per
@@ -3139,6 +3580,13 @@ def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], c
                 "_is_conflict": id(module) in conflicted_ids,
                 "_is_selected": is_selected,
                 c("conflict_partners"): ", ".join(conflict_partner_names.get(id(module), [])),
+                "_hover": _semester_tile_hover(
+                    _module_label(module),
+                    f"{_weekday_label(module)} {datum_value.strftime('%d.%m.%Y')}",
+                    f"{module.startzeit.strftime('%H:%M')} - {module.endzeit.strftime('%H:%M')}",
+                    getattr(module, "raum", None),
+                    conflict_partner_names.get(id(module), []),
+                ),
             }
         )
 
@@ -3166,19 +3614,11 @@ def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], c
         color_discrete_map={unselected_label: "#b5bac6"},
         text="_short_code",
         hover_name=c("module"),
-        hover_data={
-            c("date"): True,
-            c("time"): True,
-            c("room"): True,
-            "_color_key": False,
-            "_short_code": False,
-            # Blank (not hidden) for a non-conflicting tile - showing the
-            # label with an empty value is a minor cosmetic rough edge,
-            # accepted deliberately over the complexity of a fully custom
-            # per-point hovertemplate just to suppress it conditionally.
-            c("conflict_partners"): True,
-        },
-        custom_data=["_is_exam", "_is_conflict", "_is_selected"],
+        # Index 0-2 are read by _mark_exam_sessions()/_mark_conflicted_sessions();
+        # 3 = conflict partners, 4 = the finished tooltip text (see
+        # _semester_tile_hover(): a short 2-3 line tooltip, conflict line only
+        # on tiles that actually collide - no more empty "Kollidiert mit").
+        custom_data=["_is_exam", "_is_conflict", "_is_selected", c("conflict_partners"), "_hover"],
         category_orders={c("weekday"): present_weekdays, c("week"): ordered_weeks},
     )
     # Draw order = trace order. px.scatter orders traces by first appearance
@@ -3195,6 +3635,7 @@ def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], c
         marker=dict(size=34, opacity=0.9, line=dict(width=1, color="rgba(255,255,255,0.6)")),
         textposition="middle center",
         textfont=dict(size=10, color="white"),
+        hovertemplate="%{customdata[4]}<extra></extra>",
     )
     # index 2 = "_is_selected" in custom_data above - an exam ring is only
     # the loud red color when it's part of the student's OWN selection (see
@@ -3210,6 +3651,93 @@ def _semester_grid_figure(all_modules: List[Any], selected_modules: List[Any], c
         legend_title_text="",
     )
     return _apply_chart_theme(fig), excluded_undated, excluded_pruefungseinsicht
+
+
+def _selection_summary(modules: List[Any]) -> dict[str, int]:
+    """
+    Plain-language numbers for the "what did I just pick?" confirmation
+    (pilot feedback: after step 2 it felt unfinished - "hat es die Module
+    jetzt übernommen?"): number of distinct modules, sessions ("Termine"),
+    ECTS (counted once per module, from its first row that states them),
+    exam sessions, and the number of colliding COURSE PAIRS (not session
+    pairs, which would be a confusingly large number).
+    """
+    ects_by_module: dict[str, float] = {}
+    for module in modules:
+        key = _module_group_key(module)
+        if key not in ects_by_module and getattr(module, "ects", None) is not None:
+            ects_by_module[key] = float(module.ects)
+    return {
+        "modules": _count_modules(modules),
+        "sessions": len(modules),
+        "ects": sum(ects_by_module.values()),
+        "exams": sum(1 for m in modules if getattr(m, "ist_pruefung", False)),
+        "conflicts": len(_conflict_pair_sentences(find_time_conflicts(modules))) if modules else 0,
+    }
+
+
+def _render_selection_summary(selected_modules: List[Any]) -> None:
+    """
+    Visible confirmation under the Schritt-2b selection: a success box with
+    the numbers from _selection_summary() (warning style when course pairs
+    collide), a short toast whenever the set of selected modules changed,
+    and a "Weiter zur Vorschau" link that merely scrolls to Schritt 3 -
+    selection itself is live, there is deliberately no OK button holding it
+    back (a second "committed" state would only diverge from the live one).
+    """
+    if not selected_modules:
+        st.info(t("guided.summary_none"))
+        st.session_state["_last_selection_sig"] = frozenset()
+        return
+
+    summary = _selection_summary(selected_modules)
+    # The FS27 export has no ECTS column (loader fills 0): "0 ECTS" would be
+    # a false statement, so the figure is left out when nothing is known.
+    text = t(
+        "guided.summary" if summary["ects"] else "guided.summary_no_ects",
+        modules=summary["modules"],
+        sessions=summary["sessions"],
+        ects=f"{summary['ects']:g}",
+        exams=summary["exams"],
+    )
+    if summary["conflicts"]:
+        st.warning(text + " · " + t("guided.summary_conflicts", count=summary["conflicts"]))
+    else:
+        st.success(text)
+
+    signature = frozenset(_module_group_key(m) for m in selected_modules)
+    previous = st.session_state.get("_last_selection_sig")
+    if previous is not None and previous != signature:
+        st.toast(t("guided.toast_updated", modules=summary["modules"]), icon=":material/check_circle:")
+    st.session_state["_last_selection_sig"] = signature
+
+    st.markdown(
+        f'<a class="zp-next-link" href="#zp-step3-preview">{t("guided.next_to_preview")}</a>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_inline_conflict_card(selected_modules: List[Any]) -> None:
+    """
+    Conflict status right under the timetable preview (pilot feedback: the
+    "Konfliktanalyse" tab was hard to find - "direkt unter dem Stundenplan"
+    please). One status line, the three most affected course pairs in plain
+    language (same sentences as the Konfliktanalyse tab), and a pointer to
+    the tab for the full analysis.
+    """
+    if not selected_modules:
+        return
+    conflicts = find_time_conflicts(selected_modules)
+    if not conflicts:
+        st.success(t("guided.conflicts_inline.none"))
+        return
+    pairs = _conflict_pair_sentences(conflicts, selected_modules)
+    st.error(t("guided.conflicts_inline.found", count=len(pairs)))
+    for pair in pairs[:3]:
+        st.markdown(_conflict_pair_line(pair))
+    if len(pairs) > 3:
+        st.caption(t("conflicts.plain_more", count=len(pairs) - 3))
+    st.caption(t("guided.conflicts_inline.more"))
 
 
 def _render_semester_preview_grid(all_modules: List[Any], selected_modules: List[Any]) -> None:
@@ -3229,9 +3757,6 @@ def _render_semester_preview_grid(all_modules: List[Any], selected_modules: List
         return
 
     st.plotly_chart(fig, use_container_width=True)
-    selected_conflicts = find_time_conflicts(selected_modules)
-    if selected_conflicts:
-        st.warning(t("guided.step3_preview_conflict_caption", count=len(selected_conflicts)))
     if excluded_undated:
         st.caption(t("guided.step3_preview_excluded_caption", count=excluded_undated))
     if excluded_pruefungseinsicht:
@@ -3295,7 +3820,7 @@ def _short_code_with_group(module: Any) -> str:
     ("DIG1-2 A" for "Gruppe A", "DIG1-2 HK2" for "Halbklasse 2") so that
     parallel groups of one course are distinguishable in the weekly chart."""
     code = _module_short_code(module)
-    variant = _split_course_variant(module.modulname)[1]
+    variant = _module_variant(module)
     if not variant:
         return code
     match = re.match(r"GRUPPE\s+(.+)", variant)
@@ -4613,13 +5138,9 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
             key="filter_weekdays",
         )
 
-        lecturers = sorted(
-            {
-                str(getattr(m, "dozierende", "N/A"))
-                for m in all_modules
-                if getattr(m, "dozierende", None)
-            }
-        )
+        # One entry per PERSON: rows often list several ("A & B", "A; B; C"),
+        # which made the filter offer unmatchable combinations.
+        lecturers = sorted({name for m in all_modules for name in _lecturer_names(m)})
         selected_lecturers = st.multiselect(
             t("guided.filter.lecturers"),
             options=lecturers,
@@ -4674,7 +5195,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
         if selected_weekdays and day_label not in selected_weekdays:
             continue
 
-        if selected_lecturers and str(module.dozierende) not in selected_lecturers:
+        if selected_lecturers and not set(_lecturer_names(module)) & set(selected_lecturers):
             continue
 
         is_zusatzmodul = getattr(module, "ist_zusatzmodul", False)
@@ -4816,6 +5337,10 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                     c("module_group"): label,
                     c("module_key"): key,
                     c("courses"): len(courses),
+                    # Codes of ALL courses of the module: a module row used to
+                    # look like it IS its first course ("A11 - A11-1 ..."), so
+                    # testers believed A11-2 ... A11-7 were missing.
+                    c("course_list"): ", ".join(courses) or "–",
                     c("rows"): len(items),
                     c("exam_dates"): exam_count,
                     c("period"): date_range,
@@ -4830,6 +5355,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
             )
             module_row_keys.append(key)
 
+        st.caption(t("guided.module_table_hint"))
         module_df = pd.DataFrame(module_rows)
         module_desired_keys = (
             set(module_forced_selection)
@@ -4921,7 +5447,6 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
 
             module_selected = []
             open_choices = 0
-            family_rows = []
             ambiguous_parallel_components: list[str] = []
             undecided_group_components: list[str] = []
 
@@ -4963,125 +5488,152 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                     st.rerun()
 
             with expander_col, st.expander(t("guided.module_components_expander", module=label), expanded=False):
-                for fam_key, fam_items in sorted(families.items(), key=lambda pair: pair[0]):
-                    variants: dict[str, list[Any]] = {}
-                    for fam_item in fam_items:
-                        variants.setdefault(_module_variant_label(fam_item), []).append(fam_item)
-
-                    variant_names = sorted(variants.keys())
-                    if len(variant_names) == 1:
-                        # Single variant -> nothing to CHOOSE BETWEEN, but the
-                        # student can still opt OUT of this specific component
-                        # entirely (e.g. a module listing several same-
-                        # family-but-differently-named course components,
-                        # like "A11-1 Sucht"/"A11-4 Onlineberatung", where
-                        # only some of them are actually required - the
-                        # source data doesn't encode "pick N of M", so the
-                        # student has to make that call themselves). Default
-                        # is included (opt-out, not opt-in) since the common
-                        # case - a module with exactly one lecture/seminar
-                        # component - should keep working with zero extra
-                        # clicks. The exclusion itself is tracked per
-                        # (module key, family key) pair in
-                        # excluded_module_components so it persists across
-                        # reruns and doesn't collide with a same-named family
-                        # in a different module.
-                        only_variant = variant_names[0]
-                        exclusion_key = f"{key}::{fam_key}"
-                        is_included = st.checkbox(
-                            t("guided.include_component_checkbox_named", family=fam_key),
-                            value=exclusion_key not in excluded_components,
-                            key=f"include_component_{exclusion_key}",
-                            help=t("guided.include_component_help"),
+                # One uniform pattern for EVERY component (pilot feedback:
+                # A11-1/-2 showed a group multiselect while A11-3/-4 showed a
+                # checkbox - same concept, two different widgets, chosen only
+                # by how the source data happens to be structured): each
+                # component gets the same "include" checkbox; if it ALSO has
+                # several groups, the group choice appears underneath as a
+                # refinement, not as a replacement.
+                st.caption(t("guided.components_intro", count=len(families)))
+                fam_state: dict[str, tuple[bool, dict[str, list[str]]]] = {}
+                fam_dims = {fk: _component_group_dimensions(fi) for fk, fi in families.items()}
+                # Components that need a decision first, then the mandatory
+                # ones: the student works through a short "to decide" list
+                # instead of scanning every component for a group field.
+                ordered_families = sorted(families.items(), key=lambda pair: (not fam_dims[pair[0]], pair[0]))
+                n_choice = sum(1 for d in fam_dims.values() if d)
+                last_section = None
+                for fam_key, fam_items in ordered_families:
+                    exclusion_key = f"{key}::{fam_key}"
+                    dims = fam_dims[fam_key]
+                    section = "choice" if dims else "mandatory"
+                    if section != last_section and n_choice and n_choice < len(families):
+                        st.markdown(
+                            t("guided.components_choose_heading", count=n_choice)
+                            if dims
+                            else t("guided.components_mandatory_heading", count=len(families) - n_choice)
                         )
-                        if is_included:
-                            excluded_components.discard(exclusion_key)
-                        else:
-                            excluded_components.add(exclusion_key)
-
-                        if is_included:
-                            module_selected.extend(variants[only_variant])
-                            # This can still hide several genuinely parallel
-                            # offerings (e.g. half-classes) if the source
-                            # data only tells them apart by lecturer, not by
-                            # a "/Gruppe A" style title suffix - see
-                            # _has_undistinguished_parallel_offerings(). We
-                            # can't resolve that ambiguity here (the source
-                            # data doesn't say which one the student is
-                            # actually in), so it's only flagged, not changed.
-                            if _has_undistinguished_parallel_offerings(variants[only_variant]):
-                                ambiguous_parallel_components.append(fam_key)
-                        family_rows.append(
-                            {
-                                c("course_component"): fam_key,
-                                c("component_type"): t("guided.component_mandatory") if is_included else t("guided.component_excluded"),
-                                c("selection"): only_variant,
-                                c("variants"): ", ".join(variant_names),
-                            }
-                        )
+                    last_section = section
+                    # Default is included (opt-out, not opt-in): the common
+                    # case of a module with one lecture/seminar component
+                    # keeps working with zero extra clicks. Exclusions are
+                    # tracked per (module key, family key) in
+                    # excluded_module_components so they persist across
+                    # reruns and don't collide across modules.
+                    is_included = st.checkbox(
+                        t("guided.include_component_checkbox_named", family=_component_display_label(fam_key, fam_items)),
+                        value=exclusion_key not in excluded_components,
+                        key=f"include_component_{exclusion_key}",
+                        help=t("guided.include_component_help"),
+                    )
+                    if is_included:
+                        excluded_components.discard(exclusion_key)
                     else:
-                        # 2+ variants (e.g. "GRUPPE A/B/C"): the student may or
-                        # may not know their group yet - some courses require
-                        # picking a group at enrolment, others assign it at
-                        # the first lecture. So this is a voluntary
-                        # narrowing, not a forced either/or choice: ALL
-                        # variants start selected, and the student unticks
-                        # all but their own once they know it. Sessions of
+                        excluded_components.add(exclusion_key)
+
+                    # One selector per KIND of choice (Gruppe, Halbklasse,
+                    # Durchführung ...): A11-4 has Halbklasse AND a
+                    # Supervisionsgruppe, EF12-1 a Durchführung AND a Gruppe
+                    # inside it - merging them into one list made no sense.
+                    # Rows without a group part (and "Ganzklasse") are common
+                    # to everybody and never filtered.
+                    chosen_by_dim: dict[str, list[str]] = {}
+                    if dims:
+                        # Status badge sits above the choice but is only known
+                        # after the widgets ran: placeholder filled below.
+                        status_slot = st.empty()
+                        # 2+ values: the student may or may not know their
+                        # group yet - so ALL start selected and the student
+                        # narrows down once they know theirs. Sessions of
                         # the same course never count as conflicts with each
                         # other (see scheduler.find_time_conflicts), only
-                        # against OTHER courses. The key is namespaced by
-                        # module key + family key so each component's choice
-                        # persists independently across reruns.
-                        selector_key = f"variant_multi::{key}::{fam_key}"
-                        # Rows WITHOUT a group suffix ("STANDARD") next to
-                        # real groups (e.g. 2 rows "... Digitalisierung"
-                        # besides "... Gruppe A/B/C") are sessions common to
-                        # all groups: always part of the selection, never
-                        # offered as a group of their own.
-                        group_names = _selectable_group_names(variant_names)
-                        common_variant_names = [v for v in variant_names if v not in group_names]
-                        chosen = st.multiselect(
-                            t("guided.variant_select_label", family=fam_key),
-                            options=group_names,
-                            default=group_names,
-                            key=selector_key,
-                            help=t("guided.variant_select_help"),
-                        )
-                        for variant_name in variant_names:
-                            if variant_name in chosen or variant_name in common_variant_names:
-                                module_selected.extend(variants[variant_name])
-                        if not chosen:
-                            open_choices += 1
-                        elif len(chosen) == len(group_names):
-                            undecided_group_components.append(fam_key)
+                        # against OTHER courses. Rendered (disabled) even
+                        # while the component is excluded: a widget that is
+                        # not rendered loses its stored value, which would
+                        # silently reset a group choice the moment the
+                        # student re-includes it.
+                        _indent, group_col = st.columns([1, 14])
+                        with group_col:
+                            for dim, dim_values in dims.items():
+                                dim_label_key = {
+                                    "HALBKLASSE": "guided.variant_select_label_halbklasse",
+                                    "TEILKLASSE": "guided.variant_select_label_teilklasse",
+                                    "DURCHFÜHRUNG": "guided.variant_select_label_durchfuehrung",
+                                }.get(dim, "guided.variant_select_label")
+                                # Pills instead of a multiselect: all options
+                                # visible at once, one tap each, no chip
+                                # overflow with 8 groups. Nothing tapped =
+                                # "group not known yet" = ALL groups stay in
+                                # (same state as the former "all preselected"),
+                                # so tapping ONE pill is all it takes to choose.
+                                picked = list(
+                                    st.pills(
+                                        t(dim_label_key),
+                                        options=dim_values,
+                                        selection_mode="multi",
+                                        default=None,
+                                        format_func=_variant_display_name,
+                                        # single kind: key unchanged from before
+                                        key=f"variant_multi::{key}::{fam_key}" + ("" if len(dims) == 1 else f"::{dim}"),
+                                        help=t(
+                                            {
+                                                "HALBKLASSE": "guided.variant_help_halbklasse",
+                                                "TEILKLASSE": "guided.variant_help_teilklasse",
+                                                "DURCHFÜHRUNG": "guided.variant_help_durchfuehrung",
+                                            }.get(dim, "guided.variant_select_help")
+                                        ),
+                                        disabled=not is_included,
+                                    )
+                                    or []
+                                )
+                                chosen_by_dim[dim] = picked or list(dim_values)
+                        status_slot.markdown(_component_status_badge(dims, chosen_by_dim, is_included))
+                    fam_state[fam_key] = (is_included, chosen_by_dim)
 
-                        family_rows.append(
-                            {
-                                c("course_component"): fam_key,
-                                c("component_type"): t("guided.component_choice"),
-                                c("selection"): ", ".join(chosen) if chosen else t("guided.not_selected"),
-                                c("variants"): ", ".join(group_names),
-                            }
-                        )
+                    component_rows = _component_selected_rows(fam_items, is_included, chosen_by_dim)
+                    module_selected.extend(component_rows)
+
+                    if is_included and not dims and _has_undistinguished_parallel_offerings(fam_items):
+                        # Several genuinely parallel offerings (e.g. half-
+                        # classes) that the source data only tells apart by
+                        # lecturer, not by a "/Gruppe A" title suffix - we
+                        # can't know which one the student is in, so this is
+                        # only flagged, not changed.
+                        ambiguous_parallel_components.append(fam_key)
+                    if is_included and dims:
+                        if any(not chosen_by_dim[dim] for dim in dims):
+                            open_choices += 1
+                        elif all(len(chosen_by_dim[dim]) == len(values) for dim, values in dims.items()):
+                            undecided_group_components.append(fam_key)
+                    elif not is_included and not dims:
+                        st.markdown(_component_status_badge({}, {}, False))
 
                 if include_exams:
-                    module_selected.extend(exam_items)
+                    # An exam follows its course: dropped when the course is
+                    # excluded or the exam belongs to a group the student did
+                    # not pick (FS27 EF11-1: "Durchführung 1 / Prüfung").
+                    for exam_row in exam_items:
+                        included, chosen_for_exam = fam_state.get(_module_course_family_key(exam_row), (True, {}))
+                        if _component_selected_rows([exam_row], included, chosen_for_exam):
+                            module_selected.append(exam_row)
 
-                if family_rows:
-                    st.dataframe(pd.DataFrame(family_rows), hide_index=True, width="stretch")
                 st.caption(
-                    t("guided.module_caption", exams=len(exam_items), open=open_choices)
+                    t("guided.module_caption", exams=len(exam_items), open=len(set(undecided_group_components)))
                 )
+                multi_slot_exams = _multi_slot_exam_courses(exam_items)
+                if include_exams and multi_slot_exams:
+                    st.caption(t("guided.exam_slots_hint", courses=", ".join(multi_slot_exams)))
                 if undecided_group_components:
                     st.caption(
-                        "ℹ️ " + t(
+                        t(
                             "guided.groups_undecided_hint",
                             components=", ".join(sorted(set(undecided_group_components))),
                         )
                     )
                 if ambiguous_parallel_components:
                     st.caption(
-                        "⚠️ " + t(
+                        "⚠ " + t(
                             "guided.parallel_groups_hint",
                             components=", ".join(sorted(set(ambiguous_parallel_components))),
                         )
@@ -5335,7 +5887,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                 c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
                 c("start"): st.column_config.TimeColumn(c("start"), format="HH:mm", width="small"),
                 c("end"): st.column_config.TimeColumn(c("end"), format="HH:mm", width="small"),
-                c("ects"): st.column_config.NumberColumn(c("ects"), width="small"),
+                c("ects"): _ects_column(df_choice),
             },
         )
 
@@ -5370,7 +5922,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
     # actionable hint rather than a speculative code "fix" that cannot
     # actually guarantee correctness against a frontend-side race condition.
     st.caption(t("guided.selection_click_hint"))
-    st.info(t("guided.current_selection", selected=len(selected_modules), filtered=len(filtered)))
+    _render_selection_summary(selected_modules)
     st.session_state.selected_modules = selected_modules
     guided_step2_card.__exit__(None, None, None)
 
@@ -5392,8 +5944,11 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
     # after the card has already been cleanly exited, avoids that.
     _render_selected_items_removal(all_modules, selection_mode)
 
+    # Scroll target of the "Weiter zur Vorschau" link (see _render_selection_summary()).
+    st.markdown('<div id="zp-step3-preview"></div>', unsafe_allow_html=True)
     with card("guided-step3-preview", "🗓️", t("guided.step3_preview_title").strip("*")):
         _render_semester_preview_grid(all_modules, selected_modules)
+        _render_inline_conflict_card(selected_modules)
 
     return selected_modules
 
@@ -5432,144 +5987,124 @@ def _render_header_language_switcher() -> None:
     st.session_state.ui_language = _language_option_to_code[selected_language]
 
 
-def render_sidebar() -> None:
+def _render_upload_section() -> None:
     """
-    Renders the sidebar, top to bottom: appearance controls (the UI
-    language switch itself now lives in the main header row, not here -
-    see _render_header_language_switcher() and docs/UX-OPTIMIERUNGEN-
-    README.md Hauptpunkt 5), the Master-module course-list upload
-    ("Kursliste Mastermodule" - the file every MSc Psychology student
-    needs), the optional Bachelor course-list upload for Passerelle
-    students (explicitly worded to make clear it only applies to a small
-    group), and
-    - only when settings.EXPORT_SECTION_PLACEMENT == "sidebar" (its
-    original placement; the default "main" instead renders it as its own
-    card in main(), see docs/UX-OPTIMIERUNGEN-README.md Hauptpunkt 6) -
-    the export section.
+    Renders "Schritt 1: Kursliste hochladen" as a prominent card in the main
+    area (directly under the title, above the tabs) - pilot feedback: the
+    uploader used to sit in the sidebar and testers had to search for it
+    ("ich erwartete ihn auf der Hauptseite"). Holds the required Master
+    course-list uploader (drag & drop), a one-line success summary once a
+    file is loaded, and - collapsed, since only a small group needs it - the
+    optional Passerelle "Zusatzmodule" uploader.
 
-    Side effects on st.session_state: ui_theme (from the appearance
-    toggle), and - indirectly, via handle_file_upload()/the "file removed"
-    branches below - raw_data(_zusatz), processed_modules_main/_zusatz,
-    the derived processed_modules, conflicts, selected_modules,
-    selected_module_keys and selected_course_bases.
+    Must run BEFORE anything that reads st.session_state.processed_modules
+    in the same script run (main() calls it first for that reason): the
+    "file removed -> full reset" branches below write those keys.
+
+    Both uploaders keep explicit, stable `key=`s and neither this function
+    nor its callers use an extra st.rerun() - see the comments on the
+    uploaders for the (historical) widget-state bugs that makes necessary.
     """
-    with st.sidebar:
-        st.header(t("sidebar.header"))
-        st.markdown(t("sidebar.description"))
+    with card("upload", "📤", t("upload.card_title")):
+        st.caption(t("upload.card_hint"))
+        with st.popover(t("upload.where_to_get")):
+            st.markdown(t("app.quickstart_requirements"))
 
-        if settings.SHOW_THEME_SWITCHER:
-            with card("sidebar-appearance", "🎨", t("sidebar.section.appearance")):
-                dark_mode = st.toggle(
-                    t("sidebar.theme_dark_toggle"),
-                    value=st.session_state.get("ui_theme", "light") == "dark",
-                    key="sidebar_theme_toggle",
-                    help=t("sidebar.theme_help"),
+        # Explicit `key=` (not just relying on Streamlit's auto-generated
+        # widget identity): without it, this uploader lost its already-
+        # attached file - reverting to "no file", which then falsely
+        # triggered the full-reset `else` branch below - the moment
+        # ANOTHER widget elsewhere in the same rerun used a *dynamically
+        # changing* key (e.g. the guided-planning "Alle auswählen" button
+        # bumping its data_editor's key, see _select_all_controls()).
+        # Reproduced live: with both a main and a Zusatzmodule file
+        # loaded, clicking "Alle auswählen" called st.rerun(), and on
+        # that very next run this uploader's auto-generated identity
+        # shifted enough to come back empty, wiping the whole session
+        # even though the user never touched either upload widget. A
+        # stable, explicit key removes that dependency on the rest of
+        # the script's widget layout entirely.
+        uploaded_file = st.file_uploader(
+            t("sidebar.upload_label"),
+            type=["csv", "xlsx", "xls"],
+            help=t("sidebar.upload_help"),
+            key="upload_main",
+        )
+
+        if uploaded_file is not None:
+            # Only trigger processing if this is actually a new file.
+            # Streamlit reruns this function on every interaction
+            # (including ones unrelated to the uploader, e.g. toggling a
+            # checkbox elsewhere), and st.file_uploader keeps returning
+            # the same UploadedFile on every rerun as long as the widget
+            # still shows it - so without this guard we'd re-parse the
+            # file (and re-fire the success toast, and reset the
+            # selection) on every single rerun. Compares Streamlit's own
+            # UploadedFile.file_id (a stable per-upload identifier) - an
+            # earlier version compared `uploaded_file.name` against
+            # `str(st.session_state.raw_data)` (the stringified parsed
+            # dataframe's cell *values*), which almost never contains the
+            # filename and so never actually skipped reprocessing.
+            if st.session_state.raw_data_file_id != uploaded_file.file_id:
+                with st.spinner(t("sidebar.parsing")):
+                    handle_file_upload(uploaded_file)
+        else:
+            # Reset state if the main file is removed. This is a full
+            # reset, including any Zusatzmodule upload below - a
+            # Passerelle student's supplementary modules are only
+            # meaningful in the context of their main MSc schedule, so
+            # "remove the main file" is treated as "start over"
+            # end-to-end, same as before this feature existed.
+            st.session_state.raw_data = None
+            st.session_state.raw_data_file_id = None
+            st.session_state.processed_modules_main = []
+            st.session_state.raw_data_zusatz = None
+            st.session_state.raw_data_zusatz_file_id = None
+            st.session_state.processed_modules_zusatz = []
+            st.session_state.processed_modules = []
+            st.session_state.conflicts = []
+            st.session_state.selected_modules = []
+            st.session_state.selected_module_keys = []
+            st.session_state.excluded_module_components = []
+            st.session_state.selected_course_bases = []
+            st.session_state.selected_row_ids = []
+            # A removed file means there is nothing left to have
+            # "finished planning" for - without this, a student who had
+            # already finalized once would see the export buttons appear
+            # immediately on their NEXT upload, without re-ticking the
+            # confirmation checkbox (render_export_section()'s own
+            # docstring calls this checkbox a "conscious yes, this is
+            # final" gate - a stale True value defeats that).
+            st.session_state.planning_finalized = False
+            # Force the Zusatzmodule uploader widget below to remount
+            # under a fresh key THIS SAME rerun (see
+            # init_session_state()'s docstring for zusatz_uploader_
+            # version) - otherwise it would still be holding its
+            # previously attached file, immediately re-enter the "new
+            # file" branch below (since raw_data_zusatz_file_id was just
+            # cleared above), and repopulate processed_modules_zusatz
+            # right back, silently undermining this "full reset".
+            st.session_state.zusatz_uploader_version += 1
+
+        if st.session_state.get("processed_modules_main"):
+            main_rows = st.session_state.processed_modules_main
+            st.success(
+                t(
+                    "upload.summary",
+                    rows=len(main_rows),
+                    modules=_count_modules(main_rows),
                 )
-                st.session_state.ui_theme = "dark" if dark_mode else "light"
-
-        # Group label above both upload cards (requested directly - the two
-        # cards below used to follow "Darstellung" with no section break at
-        # all, reported as unclear/unintuitive). Plain **bold** text (not a
-        # "#####"-style markdown heading) on purpose: _inject_design_system_
-        # css() only themes h1/h2/h3 (`.stApp h1/h2/h3 { color: var(--zp-
-        # accent); }`, see that function) - h4-h6 fall through to
-        # Streamlit's own default heading color, which doesn't know about
-        # this app's custom dark-mode background and was reported unreadable
-        # there. Bold text inside a plain paragraph inherits the already-
-        # correctly-themed body text color instead (same as the "Lade hier
-        # deinen Stundenplan..." sidebar description right above it), so it
-        # stays readable in both themes without needing a new CSS rule.
-        st.markdown(f"**{t('sidebar.section.uploads')}**")
-
-        with card("sidebar-data", "📚", t("sidebar.section.data")):
-            st.caption(t("sidebar.data_short"))
-            _help_popover(t("sidebar.data_description"))
-
-            # Explicit `key=` (not just relying on Streamlit's auto-generated
-            # widget identity): without it, this uploader lost its already-
-            # attached file - reverting to "no file", which then falsely
-            # triggered the full-reset `else` branch below - the moment
-            # ANOTHER widget elsewhere in the same rerun used a *dynamically
-            # changing* key (e.g. the guided-planning "Alle auswählen" button
-            # bumping its data_editor's key, see _select_all_controls()).
-            # Reproduced live: with both a main and a Zusatzmodule file
-            # loaded, clicking "Alle auswählen" called st.rerun(), and on
-            # that very next run this uploader's auto-generated identity
-            # shifted enough to come back empty, wiping the whole session
-            # even though the user never touched either upload widget. A
-            # stable, explicit key removes that dependency on the rest of
-            # the script's widget layout entirely.
-            uploaded_file = st.file_uploader(
-                t("sidebar.upload_label"),
-                type=["csv", "xlsx", "xls"],
-                help=t("sidebar.upload_help"),
-                key="sidebar_upload_main",
             )
 
-            if uploaded_file is not None:
-                # Only trigger processing if this is actually a new file.
-                # Streamlit reruns this function on every interaction
-                # (including ones unrelated to the uploader, e.g. toggling a
-                # checkbox elsewhere), and st.file_uploader keeps returning
-                # the same UploadedFile on every rerun as long as the widget
-                # still shows it - so without this guard we'd re-parse the
-                # file (and re-fire the success toast, and reset the
-                # selection) on every single rerun. Compares Streamlit's own
-                # UploadedFile.file_id (a stable per-upload identifier) - an
-                # earlier version compared `uploaded_file.name` against
-                # `str(st.session_state.raw_data)` (the stringified parsed
-                # dataframe's cell *values*), which almost never contains the
-                # filename and so never actually skipped reprocessing.
-                if st.session_state.raw_data_file_id != uploaded_file.file_id:
-                    with st.spinner(t("sidebar.parsing")):
-                        handle_file_upload(uploaded_file)
-            else:
-                # Reset state if the main file is removed. This is a full
-                # reset, including any Zusatzmodule upload below - a
-                # Passerelle student's supplementary modules are only
-                # meaningful in the context of their main MSc schedule, so
-                # "remove the main file" is treated as "start over"
-                # end-to-end, same as before this feature existed.
-                st.session_state.raw_data = None
-                st.session_state.raw_data_file_id = None
-                st.session_state.processed_modules_main = []
-                st.session_state.raw_data_zusatz = None
-                st.session_state.raw_data_zusatz_file_id = None
-                st.session_state.processed_modules_zusatz = []
-                st.session_state.processed_modules = []
-                st.session_state.conflicts = []
-                st.session_state.selected_modules = []
-                st.session_state.selected_module_keys = []
-                st.session_state.excluded_module_components = []
-                st.session_state.selected_course_bases = []
-                st.session_state.selected_row_ids = []
-                # A removed file means there is nothing left to have
-                # "finished planning" for - without this, a student who had
-                # already finalized once would see the export buttons appear
-                # immediately on their NEXT upload, without re-ticking the
-                # confirmation checkbox (render_export_section()'s own
-                # docstring calls this checkbox a "conscious yes, this is
-                # final" gate - a stale True value defeats that).
-                st.session_state.planning_finalized = False
-                # Force the Zusatzmodule uploader widget below to remount
-                # under a fresh key THIS SAME rerun (see
-                # init_session_state()'s docstring for zusatz_uploader_
-                # version) - otherwise it would still be holding its
-                # previously attached file, immediately re-enter the "new
-                # file" branch below (since raw_data_zusatz_file_id was just
-                # cleared above), and repopulate processed_modules_zusatz
-                # right back, silently undermining this "full reset".
-                st.session_state.zusatz_uploader_version += 1
-
-        with card("sidebar-data-zusatz", "🌉", t("sidebar.section.zusatzmodule")):
+        with st.expander(t('sidebar.section.zusatzmodule'), expanded=bool(st.session_state.get("processed_modules_zusatz"))):
             st.caption(t("sidebar.zusatzmodule.short"))
-            _help_popover(t("sidebar.zusatzmodule.description"))
+            st.markdown(t("sidebar.zusatzmodule.description"))
 
             uploaded_file_zusatz = st.file_uploader(
                 t("sidebar.zusatzmodule.upload_label"),
                 type=["csv", "xlsx", "xls"],
                 help=t("sidebar.zusatzmodule.upload_help"),
-                key=f"sidebar_upload_zusatz_{st.session_state.zusatz_uploader_version}",
+                key=f"upload_zusatz_{st.session_state.zusatz_uploader_version}",
             )
 
             if uploaded_file_zusatz is not None:
@@ -5596,6 +6131,70 @@ def render_sidebar() -> None:
                     # See the comment at the main-file-removed branch above
                     # for why this reset is needed here too.
                     st.session_state.planning_finalized = False
+
+            # Rendered AFTER the Zusatz upload was processed above (not next to
+            # the main summary): otherwise it would lag one rerun behind.
+            if st.session_state.get("processed_modules_zusatz"):
+                zusatz_rows = st.session_state.processed_modules_zusatz
+                st.success(
+                    t(
+                        "upload.summary_zusatz",
+                        rows=len(zusatz_rows),
+                        modules=_count_modules(zusatz_rows),
+                    )
+                )
+
+
+def _sidebar_has_content() -> bool:
+    """
+    True if the sidebar has anything to show at all. Since the course-list
+    uploads moved into the main area (see _render_upload_section()), the
+    sidebar only still hosts the optional theme switcher and, when
+    settings.EXPORT_SECTION_PLACEMENT == "sidebar", the export section.
+    """
+    return bool(settings.SHOW_THEME_SWITCHER or settings.EXPORT_SECTION_PLACEMENT == "sidebar")
+
+
+def render_sidebar() -> None:
+    """
+    Renders the sidebar - but only if it has anything left to show (see
+    _sidebar_has_content()); otherwise it is hidden entirely so visitors are
+    not pointed at an empty panel. Pilot feedback moved the uploads out of
+    here into the main area (see _render_upload_section() and docs/KONZEPT-
+    pilot-feedback-ueberarbeitung.md, F1/F8).
+
+    Remaining content, top to bottom: the appearance toggle (only with
+    settings.SHOW_THEME_SWITCHER) and - only when settings.
+    EXPORT_SECTION_PLACEMENT == "sidebar" (the default "main" renders the
+    export as its own card in main()) - the export section.
+
+    Side effects on st.session_state: ui_theme (from the appearance toggle).
+    """
+    if not _sidebar_has_content():
+        st.markdown(
+            """
+            <style>
+            [data-testid="stSidebar"],
+            [data-testid="stSidebarCollapsedControl"],
+            [data-testid="collapsedControl"] { display: none !important; }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+        return
+
+    with st.sidebar:
+        st.header(t("sidebar.header"))
+
+        if settings.SHOW_THEME_SWITCHER:
+            with card("sidebar-appearance", "🎨", t("sidebar.section.appearance")):
+                dark_mode = st.toggle(
+                    t("sidebar.theme_dark_toggle"),
+                    value=st.session_state.get("ui_theme", "light") == "dark",
+                    key="sidebar_theme_toggle",
+                    help=t("sidebar.theme_help"),
+                )
+                st.session_state.ui_theme = "dark" if dark_mode else "light"
 
         # "main" (default) moves this whole section out of the sidebar
         # into its own visible card in the main area, right after the
@@ -5764,6 +6363,125 @@ def render_dashboard(modules: List) -> None:
                 st.info(t("dashboard.chart.no_dated_rows"))
 
 
+def _timetable_day_entries(day_modules: List[Any], absence_settings: dict[str, Any], conflict_ids: set[int]) -> list[dict[str, Any]]:
+    """
+    One compact entry per session of a single weekday (pure helper,
+    unit-tested): when/what/where plus short badges, so the day view reads
+    "08:15-12:00 - AS1-1 Klinische Gerontopsychologie - Raum" instead of a
+    ten-column table. Details (lecturer, type, source) stay available in the
+    full table below. `date` is only filled so the caller can show it when a
+    day spans several weeks.
+    """
+    entries = []
+    for mod in sorted(day_modules, key=lambda m: ((getattr(m, "datum", None) is None), getattr(m, "datum", None) or date.max, m.startzeit)):
+        badges = []
+        if getattr(mod, "ist_pruefung", False):
+            badges.append(t("col.exam"))
+        if id(mod) in conflict_ids:
+            badges.append("⚠ " + t("timetable.badge_conflict"))
+        reasons = _absence_reasons_for_module(mod, absence_settings)
+        if reasons:
+            badges.append("✕ " + ", ".join(reasons))
+        if getattr(mod, "ist_zusatzmodul", False):
+            badges.append("🎓 " + t("col.source.bsc"))
+        room = str(getattr(mod, "raum", "") or "").strip()
+        entries.append(
+            {
+                "date": getattr(mod, "datum", None),
+                "time": f"{mod.startzeit.strftime('%H:%M')}\u2013{mod.endzeit.strftime('%H:%M')}",
+                "title": _module_legend_label(mod, 60),
+                "room": "" if room.upper() == "N/A" else room,
+                "badges": badges,
+            }
+        )
+    return entries
+
+
+def _render_timetable_day_details(modules: List[Any]) -> None:
+    """
+    "Details pro Wochentag" in the Wochenplan tab. Pilot feedback: five
+    expanders with a ten-column table each were "messy". Now: ONE day at a
+    time, picked from a segmented row ("Mo (3) | Di (2) | ..." - days with
+    nothing to show are left out), shown as compact entries; the full
+    table (lecturer, type, source, ...) is one click further, collapsed.
+    """
+    absence_settings = _absence_settings()
+    blocked_days = absence_settings.get("blocked_days", set()) if absence_settings.get("blocked_enabled") else set()
+    day_labels = _weekday_labels_in_order()
+    day_keys = _weekday_keys_in_order()
+
+    mods_by_key: dict[str, list[Any]] = {}
+    for day_label, day_key in zip(day_labels, day_keys):
+        mods_by_key[day_key] = [m for m in modules if _weekday_label(m) == day_label]
+    shown_keys = [k for k in day_keys if mods_by_key[k] or k in blocked_days]
+    if not shown_keys:
+        return
+
+    # A stored choice that is no longer offered (e.g. another week was
+    # picked) must be dropped BEFORE the widget is created, otherwise the
+    # radio would error/reset unpredictably.
+    if st.session_state.get("timetable_day") not in shown_keys:
+        st.session_state.pop("timetable_day", None)
+    label_by_key = dict(zip(day_keys, day_labels))
+    selected_key = st.radio(
+        t("timetable.day_pick_label"),
+        options=shown_keys,
+        format_func=lambda k: t("timetable.day_pick_option", day=label_by_key[k], count=len(mods_by_key[k])),
+        horizontal=True,
+        key="timetable_day",
+    )
+
+    day_modules = mods_by_key[selected_key]
+    if selected_key in blocked_days:
+        halfday = absence_settings.get("blocked_day_halfdays", {}).get(selected_key, t("guided.full_day"))
+        st.warning(t("timetable.blocked_day_warning", halfday=halfday))
+    if not day_modules:
+        st.caption(t("timetable.day_empty"))
+        return
+
+    conflict_ids = {id(m) for pair in find_time_conflicts(modules) for m in pair}
+    entries = _timetable_day_entries(day_modules, absence_settings, conflict_ids)
+    show_date = len({e["date"] for e in entries}) > 1
+    for entry in entries:
+        when = f"**{entry['time']}**"
+        if show_date and entry["date"]:
+            when = f"{entry['date'].strftime('%d.%m.')} · " + when
+        col_when, col_what = st.columns([2, 7])
+        with col_when:
+            st.markdown(when)
+        with col_what:
+            st.markdown(entry["title"] + (f" · {entry['room']}" if entry["room"] else ""))
+            if entry["badges"]:
+                st.caption(" · ".join(entry["badges"]))
+
+    with st.expander(t("timetable.day_all_columns"), expanded=False):
+        day_rows = [
+            {
+                c("date"): mod.datum,
+                c("start"): mod.startzeit.strftime("%H:%M"),
+                c("end"): mod.endzeit.strftime("%H:%M"),
+                c("module"): mod.modulname,
+                c("exam"): t("guided.yes") if getattr(mod, "ist_pruefung", False) else t("guided.no"),
+                c("type"): mod.modultyp,
+                c("room"): mod.raum,
+                c("lecturers"): mod.dozierende,
+                c("reason"): ", ".join(_absence_reasons_for_module(mod, absence_settings)),
+                c("source"): _zusatzmodul_marker(mod),
+            }
+            for mod in sorted(day_modules, key=lambda x: x.startzeit)
+        ]
+        st.dataframe(
+            _style_absence_rows(pd.DataFrame(day_rows), c("reason")),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
+                c("start"): st.column_config.TimeColumn(c("start"), format="HH:mm", width="small"),
+                c("end"): st.column_config.TimeColumn(c("end"), format="HH:mm", width="small"),
+            },
+        )
+
+
 def render_timetable(modules: List) -> None:
     """
     Render the Timetable tab: a "typical week" Gantt chart
@@ -5846,60 +6564,8 @@ def render_timetable(modules: List) -> None:
             st.info(t("dashboard.chart.no_data"))
 
     with card("timetable-daily", "📋", t("timetable.section.daily_details")):
-        settings = _absence_settings()
-        blocked_days = settings.get("blocked_days", set()) if settings.get("blocked_enabled") else set()
-        day_order = _weekday_labels_in_order()
-        for day in day_order:
-            daily_mods = sorted([m for m in filtered_modules if _weekday_label(m) == day], key=lambda x: x.startzeit)
-            day_key = _weekday_keys_in_order()[day_order.index(day)]
-            day_blocked = day_key in blocked_days
-            if not daily_mods and not day_blocked:
-                continue
+        _render_timetable_day_details(filtered_modules)
 
-            with st.expander(t("timetable.day_expander", day=day, count=len(daily_mods)), expanded=day_blocked):
-                if day_blocked:
-                    day_halfday = settings.get("blocked_day_halfdays", {}).get(day_key, t("guided.full_day"))
-                    st.error(t("timetable.blocked_day_warning", halfday=day_halfday))
-
-                if daily_mods:
-                    # A real table instead of stacked markdown/caption lines
-                    # per entry: same information, but scannable as a grid
-                    # (per this app's table-design principles - see
-                    # docs/TESTING-README.md and the "column_config"
-                    # conventions used throughout this file) rather than
-                    # read top-to-bottom one field at a time. Absence
-                    # conflicts get the same red row-tint used everywhere
-                    # else in the app (_style_absence_rows), replacing the
-                    # old one-off "🔴 " text prefix - one consistent visual
-                    # language for "this row has an absence conflict"
-                    # instead of a different convention per tab. The reason
-                    # itself stays in its own column (not just the tint),
-                    # so the signal is never color-alone.
-                    day_rows = [
-                        {
-                            c("date"): mod.datum,
-                            c("start"): mod.startzeit.strftime("%H:%M"),
-                            c("end"): mod.endzeit.strftime("%H:%M"),
-                            c("module"): mod.modulname,
-                            c("exam"): t("guided.yes") if getattr(mod, "ist_pruefung", False) else t("guided.no"),
-                            c("type"): mod.modultyp,
-                            c("room"): mod.raum,
-                            c("lecturers"): mod.dozierende,
-                            c("reason"): ", ".join(_absence_reasons_for_module(mod, settings)),
-                            c("source"): _zusatzmodul_marker(mod),
-                        }
-                        for mod in daily_mods
-                    ]
-                    st.dataframe(
-                        _style_absence_rows(pd.DataFrame(day_rows), c("reason")),
-                        hide_index=True,
-                        width="stretch",
-                        column_config={
-                            c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
-                            c("start"): st.column_config.TimeColumn(c("start"), format="HH:mm", width="small"),
-                            c("end"): st.column_config.TimeColumn(c("end"), format="HH:mm", width="small"),
-                        },
-                    )
 
 def render_conflict_analysis(conflicts: List[Tuple], selected_modules: List[Any], all_modules: List[Any]) -> None:
     """
@@ -6015,19 +6681,10 @@ def render_conflict_analysis(conflicts: List[Tuple], selected_modules: List[Any]
         # minute totals didn't answer any decision.
         with card("conflicts-plain", "📊", t("conflicts.plain_title")):
             st.caption(t("conflicts.plain_caption"))
-            pair_sentences = _conflict_pair_sentences(conflicts)
+            pair_sentences = _conflict_pair_sentences(conflicts, selected_modules)
             shown_pairs = 10
             for pair in pair_sentences[:shown_pairs]:
-                st.markdown(
-                    "- "
-                    + t(
-                        "conflicts.plain_line_one" if pair["count"] == 1 else "conflicts.plain_line",
-                        a=pair["a"],
-                        b=pair["b"],
-                        count=pair["count"],
-                        dates=pair["dates"],
-                    )
-                )
+                st.markdown(_conflict_pair_line(pair))
             if len(pair_sentences) > shown_pairs:
                 st.caption(t("conflicts.plain_more", count=len(pair_sentences) - shown_pairs))
 
@@ -6224,7 +6881,7 @@ def render_raw_data() -> None:
                     column_config={
                         c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
                         c("duration_min"): st.column_config.NumberColumn(c("duration_min"), format="%d min"),
-                        c("ects"): st.column_config.NumberColumn(c("ects"), width="small"),
+                        c("ects"): _ects_column(sel_df),
                     },
                 )
 
@@ -6365,7 +7022,7 @@ def main() -> None:
     if settings.SHOW_FEEDBACK_WIDGET:
         _render_feedback_widget()
 
-    # Render Sidebar
+    # Render Sidebar (hidden entirely when it has nothing left to show)
     render_sidebar()
 
     # Language switch sits top-right next to the title, not in the sidebar
@@ -6385,6 +7042,12 @@ def main() -> None:
         with header_col_lang:
             _render_header_language_switcher()
 
+    # "Schritt 1: Kursliste hochladen" - a prominent card right under the
+    # title (pilot feedback: the uploader used to hide in the sidebar). Runs
+    # BEFORE the quickstart expander below, which reads processed_modules to
+    # decide whether to start collapsed.
+    _render_upload_section()
+
     # An st.expander (not card()) specifically so every visitor can collapse
     # this themselves once they've read it, instead of it permanently taking
     # up space - "Ein-/Ausblenden" requested directly, not just a settings.py
@@ -6396,7 +7059,7 @@ def main() -> None:
     # it any time; settings.QUICKSTART_DEFAULT_EXPANDED only decides the
     # state before the first upload.
     quickstart_open = settings.QUICKSTART_DEFAULT_EXPANDED and not st.session_state.get("processed_modules")
-    with st.expander(f"🚀 {t('app.quickstart_title')}", expanded=quickstart_open):
+    with st.expander(t('app.quickstart_title'), expanded=quickstart_open):
         st.markdown(t("app.purpose_short"))
         st.markdown(t("app.quickstart_text"))
         if settings.SHOW_EXTENDED_QUICKSTART:

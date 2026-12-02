@@ -7,4 +7,5 @@
 # defaults to Streamlit's own red/pink rather than this app's ZHAW-branded
 # accent color. Set to ZHAW Blau, the university's prescribed accent color.
 [theme]
+base = "light"
 primaryColor = "#0064A6"

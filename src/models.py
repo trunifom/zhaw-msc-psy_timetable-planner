@@ -25,6 +25,7 @@ missing date is treated as a data gap to flag to the user, not a normal
 recurring-lecture pattern to expand into a weekly rule.
 """
 
+import re
 from typing import Optional, Any
 from datetime import time, datetime, date
 from enum import Enum
@@ -302,7 +303,10 @@ class ZHAWModule(BaseModel):
         value = str(v).strip().lower()
         if value in {"", "0", "false", "nein", "no", "none", "nan"}:
             return False
-        if value in {"1", "true", "ja", "yes", "pruefung", "prüfung", "exam"}:
+        # "Nachweis" (Leistungsnachweis): FS27 marks one assessment event this
+        # way ("F13-1 ... / Nachweis") instead of "Prüfung" - for the student
+        # it is an exam-like fixed date, so it is treated as one.
+        if value in {"1", "true", "ja", "yes", "pruefung", "prüfung", "exam", "nachweis", "leistungsnachweis"}:
             return True
         return False
 
@@ -363,6 +367,11 @@ class ZHAWModule(BaseModel):
         title = (self.modulname or "").lower()
         flag = (self.pruefung_flag or "").lower()
         if ("pruefung" in title or "prüfung" in title or "pruefung" in flag or "prüfung" in flag):
+            self.ist_pruefung = True
+        # A title that ENDS in "/ Nachweis" is an assessment event; "(ohne
+        # Nachweis)" or "(Präsentation Nachweise)" (colloquia/presentations
+        # that merely mention it) are deliberately not matched.
+        if re.search(r"[/\-]\s*(?:leistungs)?nachweis\s*$", title) or flag in {"nachweis", "leistungsnachweis"}:
             self.ist_pruefung = True
 
         return self

@@ -323,3 +323,33 @@ def test_stats_out_parameter_reports_dropped_rows():
     result = load_schedule_from_dataframe(df, stats=stats)
     assert len(result) == 1
     assert stats["dropped_rows"] == 1
+
+
+# --- FS27-Sonderfälle: kein ECTS/Raum, doppelte Zeilen, "Nachweis" -----------------
+
+def _fs27_like_frame(rows):
+    header = ["SG", None, "Lehrperson", "Tag", "Datum", "von", "bis", "Modul-Nr.", "Kurs-Nr.", "Anlassbezeichnung", "Prüfung", "Modulart"]
+    banner = [["Vorlesungsverzeichnis Master FS 2027"] + [None] * 11, ["Hinweis"] + [None] * 11]
+    return pd.DataFrame(banner + [header] + rows)
+
+
+def test_exact_duplicate_rows_are_imported_once_and_reported():
+    row = ["MSc", None, "von Arx Christine", "Mi", "2027-04-14", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung - GANZKLASSE", None, "Wahlpflichtmodul"]
+    other = ["MSc", None, "von Arx Christine", "Mi", "2027-04-21", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung - GANZKLASSE", None, "Wahlpflichtmodul"]
+    stats: dict = {}
+    modules = load_schedule_from_dataframe(_fs27_like_frame([row, list(row), other]), stats=stats)
+    assert len(modules) == 2
+    assert stats["duplicate_rows"] == 1
+
+
+def test_parallel_offering_with_other_lecturer_is_not_a_duplicate():
+    a = ["MSc", None, "Müller", "Mi", "2027-04-14", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung", None, "Wahlpflichtmodul"]
+    b = ["MSc", None, "Meier", "Mi", "2027-04-14", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung", None, "Wahlpflichtmodul"]
+    assert len(load_schedule_from_dataframe(_fs27_like_frame([a, b]))) == 2
+
+
+def test_nachweis_in_exam_column_is_an_exam_and_missing_ects_room_are_tolerated():
+    row = ["MSc", None, "Cordin Christian", "Di", "2027-05-11", "08:15", "12:00", "F13", "F13-1", "F13-1 Quantitative Methoden 4 / Nachweis", "Nachweis", "Pflichtmodul"]
+    (module,) = load_schedule_from_dataframe(_fs27_like_frame([row]))
+    assert module.ist_pruefung is True
+    assert module.ects == 0  # file has no ECTS column
