@@ -2569,6 +2569,26 @@ def _component_selected_rows(rows: List[Any], included: bool, chosen_by_dim: dic
     ]
 
 
+def _component_status_badge(
+    dims: dict[str, list[str]], chosen_by_dim: dict[str, list[str]], included: bool
+) -> str:
+    """
+    One-line status badge (markdown) of a course component in the module
+    card: icon + words, never colour alone. Excluded -> grey; some kind of
+    choice still has ALL values (= "my group is not known yet", nothing was
+    picked, everything stays in) -> orange; every kind narrowed down -> green
+    with the chosen names.
+    """
+    if not included:
+        return ":gray-badge[" + t("guided.status_excluded") + "]"
+    if any(len(chosen_by_dim[dim]) == len(values) for dim, values in dims.items()):
+        return ":orange-badge[" + t("guided.status_group_open") + "]"
+    names = _truncate_text(
+        ", ".join(_variant_display_name(v) for dim in dims for v in chosen_by_dim[dim]), 60
+    )
+    return ":green-badge[" + t("guided.status_group_set", groups=names) + "]"
+
+
 def _multi_slot_exam_courses(exam_rows: List[Any]) -> list[str]:
     """
     Kurs-Nr of courses with SEVERAL exam rows of the very same title (FS27
@@ -5396,7 +5416,6 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
 
             module_selected = []
             open_choices = 0
-            family_rows = []
             ambiguous_parallel_components: list[str] = []
             undecided_group_components: list[str] = []
 
@@ -5447,8 +5466,24 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                 # refinement, not as a replacement.
                 st.caption(t("guided.components_intro", count=len(families)))
                 fam_state: dict[str, tuple[bool, dict[str, list[str]]]] = {}
-                for fam_key, fam_items in sorted(families.items(), key=lambda pair: pair[0]):
+                fam_dims = {fk: _component_group_dimensions(fi) for fk, fi in families.items()}
+                # Components that need a decision first, then the mandatory
+                # ones: the student works through a short "to decide" list
+                # instead of scanning every component for a group field.
+                ordered_families = sorted(families.items(), key=lambda pair: (not fam_dims[pair[0]], pair[0]))
+                n_choice = sum(1 for d in fam_dims.values() if d)
+                last_section = None
+                for fam_key, fam_items in ordered_families:
                     exclusion_key = f"{key}::{fam_key}"
+                    dims = fam_dims[fam_key]
+                    section = "choice" if dims else "mandatory"
+                    if section != last_section and n_choice and n_choice < len(families):
+                        st.markdown(
+                            t("guided.components_choose_heading", count=n_choice)
+                            if dims
+                            else t("guided.components_mandatory_heading", count=len(families) - n_choice)
+                        )
+                    last_section = section
                     # Default is included (opt-out, not opt-in): the common
                     # case of a module with one lecture/seminar component
                     # keeps working with zero extra clicks. Exclusions are
@@ -5472,9 +5507,11 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                     # inside it - merging them into one list made no sense.
                     # Rows without a group part (and "Ganzklasse") are common
                     # to everybody and never filtered.
-                    dims = _component_group_dimensions(fam_items)
                     chosen_by_dim: dict[str, list[str]] = {}
                     if dims:
+                        # Status badge sits above the choice but is only known
+                        # after the widgets ran: placeholder filled below.
+                        status_slot = st.empty()
                         # 2+ values: the student may or may not know their
                         # group yet - so ALL start selected and the student
                         # narrows down once they know theirs. Sessions of
@@ -5493,22 +5530,34 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                                     "TEILKLASSE": "guided.variant_select_label_teilklasse",
                                     "DURCHFÜHRUNG": "guided.variant_select_label_durchfuehrung",
                                 }.get(dim, "guided.variant_select_label")
-                                chosen_by_dim[dim] = st.multiselect(
-                                    t(dim_label_key),
-                                    options=dim_values,
-                                    default=dim_values,
-                                    format_func=_variant_display_name,
-                                    # single kind: key unchanged from before
-                                    key=f"variant_multi::{key}::{fam_key}" + ("" if len(dims) == 1 else f"::{dim}"),
-                                    help=t(
-                                        {
-                                            "HALBKLASSE": "guided.variant_help_halbklasse",
-                                            "TEILKLASSE": "guided.variant_help_teilklasse",
-                                            "DURCHFÜHRUNG": "guided.variant_help_durchfuehrung",
-                                        }.get(dim, "guided.variant_select_help")
-                                    ),
-                                    disabled=not is_included,
+                                # Pills instead of a multiselect: all options
+                                # visible at once, one tap each, no chip
+                                # overflow with 8 groups. Nothing tapped =
+                                # "group not known yet" = ALL groups stay in
+                                # (same state as the former "all preselected"),
+                                # so tapping ONE pill is all it takes to choose.
+                                picked = list(
+                                    st.pills(
+                                        t(dim_label_key),
+                                        options=dim_values,
+                                        selection_mode="multi",
+                                        default=None,
+                                        format_func=_variant_display_name,
+                                        # single kind: key unchanged from before
+                                        key=f"variant_multi::{key}::{fam_key}" + ("" if len(dims) == 1 else f"::{dim}"),
+                                        help=t(
+                                            {
+                                                "HALBKLASSE": "guided.variant_help_halbklasse",
+                                                "TEILKLASSE": "guided.variant_help_teilklasse",
+                                                "DURCHFÜHRUNG": "guided.variant_help_durchfuehrung",
+                                            }.get(dim, "guided.variant_select_help")
+                                        ),
+                                        disabled=not is_included,
+                                    )
+                                    or []
                                 )
+                                chosen_by_dim[dim] = picked or list(dim_values)
+                        status_slot.markdown(_component_status_badge(dims, chosen_by_dim, is_included))
                     fam_state[fam_key] = (is_included, chosen_by_dim)
 
                     component_rows = _component_selected_rows(fam_items, is_included, chosen_by_dim)
@@ -5526,28 +5575,8 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                             open_choices += 1
                         elif all(len(chosen_by_dim[dim]) == len(values) for dim, values in dims.items()):
                             undecided_group_components.append(fam_key)
-
-                    if not is_included:
-                        component_type = t("guided.component_excluded")
-                    elif dims:
-                        component_type = t("guided.component_choice")
-                    else:
-                        component_type = t("guided.component_mandatory")
-                    family_rows.append(
-                        {
-                            c("course_component"): _component_display_label(fam_key, fam_items),
-                            c("component_type"): component_type,
-                            c("selection"): (
-                                "; ".join(
-                                    ", ".join(_variant_display_name(v) for v in chosen_by_dim[dim]) or t("guided.not_selected")
-                                    for dim in dims
-                                )
-                                if dims
-                                else "–"
-                            ),
-                            c("variants"): ", ".join(_variant_display_name(v) for values in dims.values() for v in values) or "–",
-                        }
-                    )
+                    elif not is_included and not dims:
+                        st.markdown(_component_status_badge({}, {}, False))
 
                 if include_exams:
                     # An exam follows its course: dropped when the course is
@@ -5558,10 +5587,8 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                         if _component_selected_rows([exam_row], included, chosen_for_exam):
                             module_selected.append(exam_row)
 
-                if family_rows:
-                    st.dataframe(pd.DataFrame(family_rows), hide_index=True, width="stretch")
                 st.caption(
-                    t("guided.module_caption", exams=len(exam_items), open=open_choices)
+                    t("guided.module_caption", exams=len(exam_items), open=len(set(undecided_group_components)))
                 )
                 multi_slot_exams = _multi_slot_exam_courses(exam_items)
                 if include_exams and multi_slot_exams:

@@ -449,3 +449,7 @@ die übrigen Kurse (A11-2 … A11-7) waren zwar da (Spalte „Kurse“ = 7, Ausw
 durch S9 behoben (Modul zeigt die Titel seiner Kurse). Zusätzlich: Spalte **„Enthaltene Kurse“** (alle Kurs-Nummern), Erklärsatz über der Tabelle
 („Ein Modul kann mehrere Kurse enthalten … darunter siehst du alle seine Kurse und kannst einzelne abwählen“), Modultitel auf 80 Zeichen gekürzt.
 Kurse lassen sich weiterhin über die Filter „Suche Kurs-Nr“ / „Kursname“ finden.
+
+### 9.3 Darstellung Module mit mehreren Kursen/Gruppen (Etappe A)
+
+Gruppenwahl als **Pills** statt Mehrfachauswahl-Chips (alles auf einen Blick, bei 8 Gruppen kompakt). Nichts angetippt = Gruppe noch offen, alle Termine dabei (gleicher Zustand wie früher "alle vorgewählt"); ein Tipp auf die eigene Gruppe genügt. Pro Kurs ein **Status-Abzeichen** (Symbol + Text, nie nur Farbe): grau = nicht dabei, orange = Gruppe offen, grün = gewählt. Abschnitte "Hier musst du wählen (n)" zuerst, "Pflichtteile (n)" danach. Die Zusammenfassungstabelle am Ende entfällt (Abzeichen zeigen dasselbe). Auswahllogik unverändert (`_component_selected_rows`).
