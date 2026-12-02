@@ -1448,3 +1448,16 @@ def test_stand_alone_events_do_not_stretch_semester_or_module_count():
 def test_gruppen_in_ordinary_titles_is_not_cut_off():
     assert app._split_course_variant("Therapie - Gruppen und Teams")[1] == ""
     assert app._split_course_variant("Haltung - Durchführung 1 / Gruppen C")[1] == "DURCHFÜHRUNG 1 | GRUPPE C"
+
+
+def test_conflict_with_open_exam_slot_is_only_tentative():
+    exam1 = make_module(modulname="A11-5 Praesentation", modul_nr="A11", kurs_nr="A11-5", datum=date(2027, 1, 12), pruefung_flag="Prüfung")
+    exam2 = make_module(modulname="A11-5 Praesentation", modul_nr="A11", kurs_nr="A11-5", datum=date(2027, 1, 13), pruefung_flag="Prüfung")
+    lesson = make_module(modulname="B1-1 Vorlesung", modul_nr="B1", kurs_nr="B1-1", datum=date(2027, 1, 12))
+    pairs = app._conflict_pair_sentences([(exam1, lesson)], [exam1, exam2, lesson])
+    assert pairs[0]["tentative"] is True
+    assert "Könnte sich erübrigen" in app._conflict_pair_line(pairs[0])
+    # a single-slot exam is a certain clash
+    certain = app._conflict_pair_sentences([(exam1, lesson)], [exam1, lesson])
+    assert certain[0]["tentative"] is False
+    assert "Könnte sich erübrigen" not in app._conflict_pair_line(certain[0])

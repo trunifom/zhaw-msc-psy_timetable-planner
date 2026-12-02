@@ -92,7 +92,7 @@ try:
     from data_loader import load_schedule_from_dataframe, DataLoaderError
     from scheduler import find_time_conflicts, find_critical_first_session_conflicts, is_same_course
     from models import ZHAWModule
-    from export import prepare_timetable_for_export, generate_excel_download, generate_ics_download
+    from export import prepare_timetable_for_export, generate_excel_download, generate_ics_download, multi_slot_exam_keys
     MODULES_AVAILABLE = True
     # Streamlit re-executes this whole script on every user interaction, but
     # `logger` itself (fetched via logging.getLogger) is a singleton that
@@ -1434,8 +1434,9 @@ def render_export_section(modules: List) -> None:
     try:
         with st.spinner(t("export.spinner")):
             # 1. Daten über die Business-Logik (export.py) transformieren
-            export_data = prepare_timetable_for_export(modules)
-            
+            undecided_courses = _undecided_group_courses(modules, st.session_state.get("processed_modules") or [])
+            export_data = prepare_timetable_for_export(modules, undecided_courses=undecided_courses)
+
             # 2. Binären Excel-Stream generieren
             excel_bytes = generate_excel_download(export_data)
             semester_start, _semester_end = _semester_date_bounds(
@@ -1445,6 +1446,7 @@ def render_export_section(modules: List) -> None:
                 modules,
                 calendar_name=t("export.calendar_name"),
                 fallback_date=semester_start,
+                undecided_courses=undecided_courses,
             )
 
             # 3. Streamlit Download-Widget rendern
@@ -1464,9 +1466,11 @@ def render_export_section(modules: List) -> None:
                 help=t("export.download_ics_help"),
             )
 
-            undecided_courses = _undecided_group_courses(modules, st.session_state.get("processed_modules") or [])
             if undecided_courses:
                 st.warning(t("export.groups_undecided_warning", courses=", ".join(undecided_courses)))
+            slot_exam_courses = sorted({k[0] for k in multi_slot_exam_keys(modules) if k[0]})
+            if slot_exam_courses:
+                st.caption("ℹ️ " + t("export.exam_slots_note", courses=", ".join(slot_exam_courses)))
             modules_without_date = sum(1 for m in modules if getattr(m, "datum", None) is None)
             st.caption(t("export.ics_summary", count=len(modules)))
             if modules_without_date:
@@ -2964,29 +2968,70 @@ def _render_group_conflict_overview(selected_modules: List[Any], all_modules: Li
                 st.caption(t("conflicts.groups_free_hint", course=course_label, groups=", ".join(free_groups)))
 
 
-def _conflict_pair_sentences(conflicts: List[Tuple[Any, Any]]) -> list[dict[str, Any]]:
+def _conflict_pair_sentences(
+    conflicts: List[Tuple[Any, Any]], selected_modules: List[Any] | None = None
+) -> list[dict[str, Any]]:
     """
     One entry per unordered pair of courses that collide, for the plain-
     language list in the conflict tab: short labels (course code + short
     title, group suffix kept so "Gruppe A" vs "Gruppe B" stay distinct),
     number of colliding dates and up to 4 example dates. Sorted by number
     of colliding dates, most affected pair first.
+
+    `tentative` is True when one side is an exam that exists with several
+    dates under the same title (see export.multi_slot_exam_keys): the student
+    probably has only ONE of those slots, so the clash is only possible, not
+    certain. `selected_modules` supplies the rows that decide this; without
+    it only the conflicting rows themselves are looked at.
     """
 
     def _short(module: Any) -> str:
         label = _module_legend_label(module)
         return f"🎓 {label}" if getattr(module, "ist_zusatzmodul", False) else label
 
+    slot_keys = multi_slot_exam_keys(selected_modules if selected_modules is not None else [m for p in conflicts for m in p])
+
+    def _is_open_slot(module: Any) -> bool:
+        if not getattr(module, "ist_pruefung", False):
+            return False
+        course = str(getattr(module, "kurs_nr", "") or getattr(module, "modul_nr", "") or "").strip()
+        return (course, str(module.modulname).strip().lower()) in slot_keys
+
     pairs: dict[tuple[str, str], dict[str, Any]] = {}
     for left, right in conflicts:
         names = sorted([_short(left), _short(right)])
-        entry = pairs.setdefault((names[0], names[1]), {"a": names[0], "b": names[1], "dates": set()})
+        entry = pairs.setdefault(
+            (names[0], names[1]), {"a": names[0], "b": names[1], "dates": set(), "tentative": False}
+        )
         entry["dates"].add(_conflict_date_label(left))
+        entry["tentative"] = entry["tentative"] or _is_open_slot(left) or _is_open_slot(right)
     result = []
     for entry in pairs.values():
         dates = sorted(entry["dates"])
-        result.append({"a": entry["a"], "b": entry["b"], "count": len(dates), "dates": ", ".join(dates[:4])})
+        result.append(
+            {
+                "a": entry["a"],
+                "b": entry["b"],
+                "count": len(dates),
+                "dates": ", ".join(dates[:4]),
+                "tentative": entry["tentative"],
+            }
+        )
     return sorted(result, key=lambda e: (-e["count"], e["a"]))
+
+
+def _conflict_pair_line(pair: dict[str, Any]) -> str:
+    """Markdown bullet for one conflicting course pair; adds a 'might not apply' note for open exam slots."""
+    line = t(
+        "conflicts.plain_line_one" if pair["count"] == 1 else "conflicts.plain_line",
+        a=pair["a"],
+        b=pair["b"],
+        count=pair["count"],
+        dates=pair["dates"],
+    )
+    if pair.get("tentative"):
+        line += " " + t("conflicts.maybe_note")
+    return "- " + line
 
 
 def _semester_heatmap_figure(modules: List[Any], conflict_dates: set | None = None, color_scale: str = "Blues"):
@@ -3635,19 +3680,10 @@ def _render_inline_conflict_card(selected_modules: List[Any]) -> None:
     if not conflicts:
         st.success(t("guided.conflicts_inline.none"))
         return
-    pairs = _conflict_pair_sentences(conflicts)
+    pairs = _conflict_pair_sentences(conflicts, selected_modules)
     st.error(t("guided.conflicts_inline.found", count=len(pairs)))
     for pair in pairs[:3]:
-        st.markdown(
-            "- "
-            + t(
-                "conflicts.plain_line_one" if pair["count"] == 1 else "conflicts.plain_line",
-                a=pair["a"],
-                b=pair["b"],
-                count=pair["count"],
-                dates=pair["dates"],
-            )
-        )
+        st.markdown(_conflict_pair_line(pair))
     if len(pairs) > 3:
         st.caption(t("conflicts.plain_more", count=len(pairs) - 3))
     st.caption(t("guided.conflicts_inline.more"))
@@ -5459,7 +5495,13 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                                     format_func=_variant_display_name,
                                     # single kind: key unchanged from before
                                     key=f"variant_multi::{key}::{fam_key}" + ("" if len(dims) == 1 else f"::{dim}"),
-                                    help=t("guided.variant_select_help"),
+                                    help=t(
+                                        {
+                                            "HALBKLASSE": "guided.variant_help_halbklasse",
+                                            "TEILKLASSE": "guided.variant_help_teilklasse",
+                                            "DURCHFÜHRUNG": "guided.variant_help_durchfuehrung",
+                                        }.get(dim, "guided.variant_select_help")
+                                    ),
                                     disabled=not is_included,
                                 )
                     fam_state[fam_key] = (is_included, chosen_by_dim)
@@ -6576,19 +6618,10 @@ def render_conflict_analysis(conflicts: List[Tuple], selected_modules: List[Any]
         # minute totals didn't answer any decision.
         with card("conflicts-plain", "📊", t("conflicts.plain_title")):
             st.caption(t("conflicts.plain_caption"))
-            pair_sentences = _conflict_pair_sentences(conflicts)
+            pair_sentences = _conflict_pair_sentences(conflicts, selected_modules)
             shown_pairs = 10
             for pair in pair_sentences[:shown_pairs]:
-                st.markdown(
-                    "- "
-                    + t(
-                        "conflicts.plain_line_one" if pair["count"] == 1 else "conflicts.plain_line",
-                        a=pair["a"],
-                        b=pair["b"],
-                        count=pair["count"],
-                        dates=pair["dates"],
-                    )
-                )
+                st.markdown(_conflict_pair_line(pair))
             if len(pair_sentences) > shown_pairs:
                 st.caption(t("conflicts.plain_more", count=len(pair_sentences) - shown_pairs))
 

@@ -130,7 +130,60 @@ def _uid_base(module: Any) -> str:
 _EXAM_SUFFIX_RE = re.compile(r"\s*/\s*PR(?:UE|U|Ü)FUNG\s*$", re.IGNORECASE)
 
 
-def _event_summary(module: Any, has_date: bool) -> str:
+# Notes the app cannot be sure about. The developer is a student and gives no
+# guarantee for the source data, so every text says "should/could" and points
+# to the official places (lecture announcement, myZHAW).
+NOTE_EXAM_SLOT = (
+    "Hinweis: Zu dieser Pruefung gibt es mehrere Termine. Vermutlich hast du nur einen davon "
+    "(z. B. eine Einzelpruefung mit eigenem Zeitslot). Dein Slot sollte in der Vorlesung "
+    "bekannt gegeben werden, sonst bitte in myZHAW nachschauen."
+)
+NOTE_GROUP_UNDECIDED = (
+    "Hinweis: Du hattest deine Gruppe noch nicht gewaehlt - dieser Termin koennte zu einer "
+    "anderen Gruppe gehoeren. Nach der Einteilung bitte neu exportieren."
+)
+CALENDAR_DISCLAIMER = (
+    "Angaben ohne Gewaehr (inoffizielles Studierendenprojekt). Massgebend sind myZHAW und die "
+    "Ankuendigungen in der Vorlesung."
+)
+
+
+def _exam_slot_key(module: Any) -> tuple[str, str]:
+    course = _clean_field(getattr(module, "kurs_nr", None)) or _clean_field(getattr(module, "modul_nr", None)) or ""
+    return (course, str(getattr(module, "modulname", "") or "").strip().lower())
+
+
+def multi_slot_exam_keys(modules: Iterable) -> set[tuple[str, str]]:
+    """
+    (course, title) of exams that appear with 2+ dates under the very same
+    title (FS27: A11-5 morning/afternoon, OEB11-1 six half-days). The source
+    does not say whether all dates apply or whether each student is given one
+    time slot, so they are only flagged - never merged or dropped.
+    """
+    counts: dict[tuple[str, str], int] = {}
+    for module in modules:
+        if getattr(module, "ist_pruefung", False):
+            key = _exam_slot_key(module)
+            counts[key] = counts.get(key, 0) + 1
+    return {key for key, n in counts.items() if n >= 2}
+
+
+def module_notes(
+    module: Any,
+    slot_exam_keys: Iterable[tuple[str, str]] = (),
+    undecided_courses: Iterable[str] = (),
+) -> list[str]:
+    """Uncertainty notes for one row; shared by the ICS description and the Excel "Hinweis" column."""
+    notes: list[str] = []
+    if getattr(module, "ist_pruefung", False) and _exam_slot_key(module) in set(slot_exam_keys):
+        notes.append(NOTE_EXAM_SLOT)
+    kurs_nr = _clean_field(getattr(module, "kurs_nr", None))
+    if kurs_nr and kurs_nr in set(undecided_courses) and not getattr(module, "ist_pruefung", False):
+        notes.append(NOTE_GROUP_UNDECIDED)
+    return notes
+
+
+def _event_summary(module: Any, has_date: bool, slot_open: bool = False) -> str:
     """
     Keep the title short for narrow calendar-grid views. Only genuine
     exceptions (exam, missing date) get a visual marker - regular sessions
@@ -144,6 +197,8 @@ def _event_summary(module: Any, has_date: bool) -> str:
         name = _EXAM_SUFFIX_RE.sub("", name) or name
     if is_exam and not has_date:
         return f"⚠️ Pruefung (Datum unbekannt): {name}"
+    if is_exam and slot_open:
+        return f"⚠️ Pruefung (Slot offen): {name}"
     if is_exam:
         return f"⚠️ Pruefung: {name}"
     if not has_date:
@@ -151,13 +206,15 @@ def _event_summary(module: Any, has_date: bool) -> str:
     return name
 
 
-def _event_description(module: Any, has_date: bool) -> str:
+def _event_description(module: Any, has_date: bool, notes: Iterable[str] = ()) -> str:
     """
     Build a multi-line description, most actionable/relevant info first.
     Details already visible elsewhere in the calendar UI (start/end time
     for a properly dated event) are left out to avoid clutter.
     """
     lines: list[str] = []
+    for note in notes:
+        lines.extend([note, ""])
 
     if not has_date:
         wochentag = getattr(module, "wochentag", None)
@@ -207,7 +264,7 @@ def _event_description(module: Any, has_date: bool) -> str:
 
     return "\n".join(lines)
 
-def prepare_timetable_for_export(schedule_data: Iterable) -> pd.DataFrame:
+def prepare_timetable_for_export(schedule_data: Iterable, undecided_courses: Iterable[str] = ()) -> pd.DataFrame:
     """
     Transformiert die internen Datenstrukturen (z.B. aus models.py)
     in einen flachen pandas DataFrame, der optimal für den Export ist.
@@ -231,6 +288,8 @@ def prepare_timetable_for_export(schedule_data: Iterable) -> pd.DataFrame:
     """
     module_rows = []
     dict_rows = []
+    schedule_data = list(schedule_data)
+    slot_keys = multi_slot_exam_keys(i for i in schedule_data if hasattr(i, "to_ui_dict"))
     for item in schedule_data:
         if hasattr(item, "to_ui_dict"):
             datum_value = getattr(item, "datum", None)
@@ -253,6 +312,7 @@ def prepare_timetable_for_export(schedule_data: Iterable) -> pd.DataFrame:
                     # this file has no i18n dependency at all (unlike
                     # app.py's in-UI tables via t()/c()).
                     "Quelle": "Zusatzmodul" if getattr(item, "ist_zusatzmodul", False) else "Hauptliste",
+                    "Hinweis": " ".join(module_notes(item, slot_keys, undecided_courses)),
                 }
             )
         elif isinstance(item, dict):
@@ -279,6 +339,9 @@ def prepare_timetable_for_export(schedule_data: Iterable) -> pd.DataFrame:
         df["Raum"] = df["Raum"].map(lambda v: "" if str(v).strip().upper() == "N/A" else v)
     if "ECTS" in df.columns and (pd.to_numeric(df["ECTS"], errors="coerce").fillna(0) == 0).all():
         df = df.drop(columns=["ECTS"])
+    # Notes column only when at least one row has a note (keeps the sheet lean).
+    if "Hinweis" in df.columns and not df["Hinweis"].astype(str).str.strip().any():
+        df = df.drop(columns=["Hinweis"])
 
     preferred_order = [
         "Datum",
@@ -389,6 +452,7 @@ def generate_ics_download(
     schedule_data: Iterable,
     calendar_name: str = "ZHAW Planner",
     fallback_date: date | None = None,
+    undecided_courses: Iterable[str] = (),
 ) -> bytes:
     """
     Create an ICS calendar payload from the currently selected modules.
@@ -412,6 +476,8 @@ def generate_ics_download(
     colors (Outlook, Apple Calendar) can auto-color by course.
     """
     modules = list(schedule_data)
+    slot_keys = multi_slot_exam_keys(modules)
+    undecided = {c for c in undecided_courses if c}
 
     def _sort_key(m: Any) -> tuple:
         sort_date = getattr(m, "datum", None) or fallback_date or date.max
@@ -428,7 +494,7 @@ def generate_ics_download(
         "METHOD:PUBLISH",
         f"X-WR-CALNAME:{_escape_ics_text(calendar_name)}",
         "X-WR-TIMEZONE:Europe/Zurich",
-        f"X-WR-CALDESC:{_escape_ics_text('Persoenlicher Stundenplan-Export aus dem ZHAW MSc Psychology Planer.')}",
+        f"X-WR-CALDESC:{_escape_ics_text('Persoenlicher Stundenplan-Export aus dem ZHAW MSc Psychology Planer. ' + CALENDAR_DISCLAIMER)}",
     ]
     lines = [_fold_ics_line(entry) for entry in header_lines]
 
@@ -447,8 +513,9 @@ def generate_ics_download(
         is_exam = bool(getattr(module, "ist_pruefung", False))
 
         location = _clean_field(getattr(module, "raum", None)) or ""
-        summary = _event_summary(module, has_date)
-        description = _event_description(module, has_date)
+        notes = module_notes(module, slot_keys, undecided)
+        summary = _event_summary(module, has_date, slot_open=NOTE_EXAM_SLOT in notes)
+        description = _event_description(module, has_date, notes)
 
         # Content-based UID (course + date + time) instead of a raw counter,
         # so re-exporting the same selection updates existing calendar

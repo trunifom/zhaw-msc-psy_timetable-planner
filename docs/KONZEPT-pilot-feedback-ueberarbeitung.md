@@ -425,3 +425,19 @@ Fehler, enthält aber mehrere Sonderfälle, die zu falschen Auswahlen führten. 
 
 **Bewusst nicht geändert:** der Semesterraster zeigt nur Wochen mit Terminen (KW 26 → KW 38 liegt direkt nebeneinander, wenn die
 Diplomfeier gewählt ist); „Fragestunde freiwillig“ bleibt ein normaler Termin (die Quelle markiert Freiwilligkeit nur im Titel).
+
+### 9.1 Unsichere Angaben ehrlich kennzeichnen (Folgerunde)
+
+Der Planer ist ein Studierendenprojekt ohne Gewähr. Wo die Daten etwas nicht sicher hergeben, steht deshalb eine vorsichtige
+Formulierung („sollte“, „könnte“, „vermutlich“) mit Verweis auf die offiziellen Stellen (Ankündigung in der Vorlesung, myZHAW):
+
+| # | Unklarheit | Umsetzung |
+|---|---|---|
+| U1 | Mehrere Prüfungstermine gleichen Titels (Vermutung: **Einzelprüfungen mit Zeitslots**, die erst später zugeteilt werden – nicht bestätigt) | Hinweis in der Geführten Planung; im Kalender „⚠️ Pruefung (Slot offen)“ + Beschreibung; Spalte „Hinweis“ im Excel; Hinweis im Export-Bereich. Alle Termine bleiben in der Auswahl (nichts wird geraten oder zusammengelegt) |
+| U2 | Konflikt mit einem solchen Prüfungstermin | Konfliktsatz bekommt den Zusatz „Könnte sich erübrigen …“ (`tentative`), nur bei mehreren Terminen gleichen Titels |
+| U3 | Gruppe noch nicht gewählt | Bestehender Hinweis ergänzt: Kalender- und Exceltermine tragen „Gruppe noch nicht gewählt … bitte neu exportieren“ |
+| U4 | Fachbegriffe Halbklasse / Teilklasse / Durchführung | Eigener Hilfetext pro Auswahlfeld, mit Hinweis wo die Einteilung zu finden sein sollte |
+| U5 | Gewähr | ICS-Kalenderbeschreibung: „Angaben ohne Gewähr … massgebend sind myZHAW und die Ankündigungen in der Vorlesung“ |
+
+Nicht umgesetzt (bewusst): Prüfungstermine automatisch zu einem Fenster zusammenfassen – ohne Bestätigung durch den Studiengang
+wäre das geraten; „Pflichtmodul“ ohne Studienjahr bleibt unkommentiert.

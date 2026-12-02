@@ -287,3 +287,45 @@ def test_export_keeps_ects_column_when_any_ects_known():
 def test_ics_description_omits_ects_when_not_stated():
     ics = generate_ics_download([make_module(modulname="A Kurs", ects=0)]).decode("utf-8")
     assert "ECTS: 0" not in ics
+
+
+# --- Unsichere Angaben: Prüfungs-Slots, unbekannte Gruppe, Disclaimer --------
+
+def _unfold(ics_bytes):
+    return ics_bytes.decode("utf-8").replace("\r\n ", "")
+
+
+def _exam(title="A11-5 Praesentation", kurs="A11-5", d=date(2027, 1, 12), start="08:15", end="12:00"):
+    return make_module(modulname=title, kurs_nr=kurs, modul_nr="A11", datum=d, startzeit=start, endzeit=end, pruefung_flag="Prüfung")
+
+
+def test_multi_slot_exam_is_marked_open_in_calendar_with_soft_wording():
+    ics = _unfold(generate_ics_download([_exam(start="08:15", end="12:00"), _exam(start="13:15", end="17:00")]))
+    assert sum(1 for l in ics.splitlines() if l.startswith("SUMMARY:") and "Slot offen" in l) == 2
+    assert "sollte in der Vorlesung" in ics and "myZHAW" in ics
+    assert "Vermutlich" in ics  # hedged, no guarantee
+
+
+def test_single_exam_gets_no_slot_note():
+    ics = _unfold(generate_ics_download([_exam()]))
+    assert "Slot offen" not in ics and "Zeitslot" not in ics
+
+
+def test_undecided_group_note_only_for_listed_courses_and_not_for_exams():
+    lesson = make_module(modulname="A11-1 Sucht - Gruppe A", kurs_nr="A11-1", datum=date(2026, 9, 14))
+    other = make_module(modulname="B1-1 Anderes", kurs_nr="B1-1", datum=date(2026, 9, 15))
+    ics = _unfold(generate_ics_download([lesson, other], undecided_courses=["A11-1"]))
+    assert ics.count("Gruppe noch nicht gewaehlt") == 1
+    assert "koennte zu einer anderen Gruppe" in ics
+
+
+def test_calendar_carries_a_no_guarantee_disclaimer():
+    ics = _unfold(generate_ics_download([make_module()]))
+    assert "ohne Gewaehr" in ics
+
+
+def test_excel_gets_hinweis_column_only_when_there_is_a_note():
+    plain = prepare_timetable_for_export([make_module(modulname="X Kurs")])
+    assert "Hinweis" not in plain.columns
+    df = prepare_timetable_for_export([_exam(start="08:15", end="12:00"), _exam(start="13:15", end="17:00")])
+    assert df["Hinweis"].str.contains("myZHAW").all()
