@@ -44,7 +44,7 @@ THEME_TOKENS: dict[str, dict[str, str]] = {
         "text": "#eaeef7",
         "text-muted": "#9aa3b8",
         "accent": "#9ADCF6",
-        "accent-text": "#ffffff",
+        "accent-text": "#0b0d12",  # dark text: white on the light accent would be unreadable
         "button-primary-text": "#0b0d12",  # dark text: white on the light accent would be unreadable
         "success": "#22c55e",
         "success-bg": "rgba(34,197,94,0.14)",
@@ -403,7 +403,7 @@ def _inject_design_system_css() -> None:
             padding: 0.45rem 1rem;
             border-radius: 8px;
             background: var(--zp-accent);
-            color: #ffffff !important;
+            color: var(--zp-accent-text) !important;
             font-weight: 700;
             text-decoration: none !important;
         }}
@@ -478,7 +478,7 @@ def _inject_design_system_css() -> None:
         }}
         div[class*="st-key-zp-card-upload"] [data-testid="stFileUploaderDropzone"] button {{
             background: var(--zp-accent) !important;
-            color: #ffffff !important;
+            color: var(--zp-accent-text) !important;
             border-color: var(--zp-accent) !important;
         }}
         [data-testid="stTooltipIcon"],
