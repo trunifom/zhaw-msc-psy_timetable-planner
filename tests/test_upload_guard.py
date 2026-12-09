@@ -2,7 +2,7 @@
 Tests for the upload guard (data_loader.validate_upload, settings.MAX_UPLOAD_MB,
 .streamlit/config.toml maxUploadSize): a course list may never be larger than
 10 MB, must be .xlsx or .csv, and must not be a zip bomb. Plus the end-to-end
-behaviour through app.handle_file_upload (clear message, session untouched).
+behaviour through upload_section.handle_file_upload (clear message, session untouched).
 """
 
 import io
@@ -14,6 +14,7 @@ import pytest
 
 import app
 import app_settings
+import upload_section
 from data_loader import UploadRejectedError, validate_upload
 from tests.test_app_helpers import _FakeUpload
 
@@ -139,7 +140,7 @@ def test_oversized_upload_shows_a_clear_error_and_does_not_keep_the_old_file(mon
     monkeypatch.setitem(app.st.session_state, "processed_modules_main", ["alt"])
 
     upload = _FakeUpload("zu_gross.xlsx", b"PK\x03\x04" + b"0" * (11 * MB))
-    app.handle_file_upload(upload)
+    upload_section.handle_file_upload(upload)
 
     assert len(shown) == 1
     assert "10" in shown[0] and "11" in shown[0]
@@ -165,12 +166,12 @@ def test_every_rejection_message_exists_in_all_languages(language):
 def test_valid_workbook_still_uploads_end_to_end(monkeypatch):
     monkeypatch.setattr(app.st, "toast", lambda *a, **k: None)
     monkeypatch.setattr(app.st, "error", lambda msg, *a, **k: pytest.fail(f"unexpected error: {msg}"))
-    app.handle_file_upload(_FakeUpload(FIXTURE.name, FIXTURE.read_bytes()))
+    upload_section.handle_file_upload(_FakeUpload(FIXTURE.name, FIXTURE.read_bytes()))
     assert app.st.session_state["processed_modules_main"]
 
 
 def test_uppercase_extension_uploads_end_to_end(monkeypatch):
     monkeypatch.setattr(app.st, "toast", lambda *a, **k: None)
     monkeypatch.setattr(app.st, "error", lambda msg, *a, **k: pytest.fail(f"unexpected error: {msg}"))
-    app.handle_file_upload(_FakeUpload("KURSLISTE.XLSX", FIXTURE.read_bytes()))
+    upload_section.handle_file_upload(_FakeUpload("KURSLISTE.XLSX", FIXTURE.read_bytes()))
     assert app.st.session_state["processed_modules_main"]

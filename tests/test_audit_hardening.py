@@ -19,6 +19,8 @@ from streamlit.testing.v1 import AppTest
 import app
 import data_loader as dl
 import export_tab
+import group_logic
+import guided_planning
 import upload_section
 from export import generate_excel_download, generate_ics_download, prepare_timetable_for_export
 from models import ZHAWModule
@@ -146,7 +148,7 @@ def test_ects_text_variants(cell, expected):
 
 
 def test_semicolon_csv_uploads_end_to_end(clean_session):
-    app.handle_file_upload(_FakeUpload("liste.csv", csv_text().encode("cp1252")))
+    upload_section.handle_file_upload(_FakeUpload("liste.csv", csv_text().encode("cp1252")))
     assert not clean_session["error"]
     assert len(app.st.session_state["processed_modules_main"]) == 2
     assert app.st.session_state["raw_data_file_id"] == "fake-id"
@@ -154,7 +156,7 @@ def test_semicolon_csv_uploads_end_to_end(clean_session):
 
 
 def test_header_only_csv_is_an_error_not_a_successful_empty_upload(clean_session):
-    app.handle_file_upload(_FakeUpload("leer.csv", HEADER.encode("utf-8")))
+    upload_section.handle_file_upload(_FakeUpload("leer.csv", HEADER.encode("utf-8")))
     assert clean_session["toast"] == []
     assert len(clean_session["error"]) == 1
     assert app.t("upload.error_no_rows") in clean_session["error"][0]
@@ -162,13 +164,13 @@ def test_header_only_csv_is_an_error_not_a_successful_empty_upload(clean_session
 
 
 def test_failed_upload_replaces_the_previous_file_instead_of_leaving_it_loaded(clean_session):
-    app.handle_file_upload(_FakeUpload("gut.csv", csv_text().encode("utf-8")))
+    upload_section.handle_file_upload(_FakeUpload("gut.csv", csv_text().encode("utf-8")))
     app.st.session_state["selected_module_keys"] = ["alt"]
     assert app.st.session_state["processed_modules_main"]
 
     bad = _FakeUpload("schlecht.csv", b"Spalte1;Spalte2\n1;2\n")
     bad.file_id = "bad-id"
-    app.handle_file_upload(bad)
+    upload_section.handle_file_upload(bad)
 
     assert app.st.session_state["processed_modules_main"] == []
     assert app.st.session_state["processed_modules"] == []
@@ -180,7 +182,7 @@ def test_failed_upload_replaces_the_previous_file_instead_of_leaving_it_loaded(c
 
 def test_too_many_rows_are_rejected_before_any_parsing(clean_session, monkeypatch):
     monkeypatch.setattr(app.settings, "MAX_UPLOAD_ROWS", 5)
-    app.handle_file_upload(_FakeUpload("gross.csv", csv_text(rows=6).encode("utf-8")))
+    upload_section.handle_file_upload(_FakeUpload("gross.csv", csv_text(rows=6).encode("utf-8")))
     assert len(clean_session["error"]) == 1
     assert "5" in clean_session["error"][0]
     assert app.st.session_state["processed_modules_main"] == []
@@ -190,7 +192,7 @@ def test_xlsx_with_too_many_rows_is_rejected(clean_session, monkeypatch):
     monkeypatch.setattr(app.settings, "MAX_UPLOAD_ROWS", 5)
     buffer = io.BytesIO()
     pd.read_csv(io.StringIO(csv_text(rows=8)), sep=";").to_excel(buffer, index=False)
-    app.handle_file_upload(_FakeUpload("gross.xlsx", buffer.getvalue()))
+    upload_section.handle_file_upload(_FakeUpload("gross.xlsx", buffer.getvalue()))
     assert len(clean_session["error"]) == 1
     assert app.st.session_state["processed_modules_main"] == []
 
@@ -200,16 +202,16 @@ def test_unexpected_error_does_not_leak_exception_text(clean_session, monkeypatc
         raise RuntimeError("geheimer interner Pfad C:/server/secret")
 
     monkeypatch.setattr(upload_section, "load_schedule_from_dataframe", boom)
-    app.handle_file_upload(_FakeUpload("liste.csv", csv_text().encode("utf-8")))
+    upload_section.handle_file_upload(_FakeUpload("liste.csv", csv_text().encode("utf-8")))
     assert clean_session["error"] == [app.t("upload.unexpected_error")]
     assert "secret" not in clean_session["error"][0]
 
 
 def test_zusatz_failure_does_not_touch_the_main_upload(clean_session):
-    app.handle_file_upload(_FakeUpload("haupt.csv", csv_text().encode("utf-8")))
+    upload_section.handle_file_upload(_FakeUpload("haupt.csv", csv_text().encode("utf-8")))
     bad = _FakeUpload("zusatz.csv", b"x;y\n1;2\n")
     bad.file_id = "z-id"
-    app.handle_file_upload(bad, ist_zusatzmodul=True)
+    upload_section.handle_file_upload(bad, ist_zusatzmodul=True)
     assert len(app.st.session_state["processed_modules_main"]) == 2
     assert app.st.session_state["processed_modules_zusatz"] == []
     assert app.st.session_state["upload_failure_zusatz"][0] == "z-id"
@@ -334,9 +336,9 @@ def test_a_course_is_undecided_while_one_kind_of_choice_is_still_open():
     )
     halbklasse_1, halbklasse_2, gruppe_a, gruppe_b = rows
     # Halbklasse narrowed to 2, but BOTH supervision groups still selected -> still undecided
-    assert app._undecided_group_courses([halbklasse_2, gruppe_a, gruppe_b], rows) == ["A11-4"]
+    assert group_logic._undecided_group_courses([halbklasse_2, gruppe_a, gruppe_b], rows) == ["A11-4"]
     # both kinds narrowed down -> decided
-    assert app._undecided_group_courses([halbklasse_2, gruppe_a], rows) == []
+    assert group_logic._undecided_group_courses([halbklasse_2, gruppe_a], rows) == []
 
 
 # ============================================================ app level (AppTest)
@@ -379,15 +381,15 @@ def test_absence_period_survives_a_new_file_from_another_semester():
 
 def test_clamp_session_date_helper(monkeypatch):
     monkeypatch.setitem(app.st.session_state, "probe_date", date(2026, 1, 1))
-    app._clamp_session_date("probe_date", date(2027, 3, 1), date(2027, 6, 1))
+    guided_planning._clamp_session_date("probe_date", date(2027, 3, 1), date(2027, 6, 1))
     assert app.st.session_state["probe_date"] == date(2027, 3, 1)
     app.st.session_state["probe_date"] = date(2028, 1, 1)
-    app._clamp_session_date("probe_date", date(2027, 3, 1), date(2027, 6, 1))
+    guided_planning._clamp_session_date("probe_date", date(2027, 3, 1), date(2027, 6, 1))
     assert app.st.session_state["probe_date"] == date(2027, 6, 1)
     app.st.session_state["probe_date"] = date(2027, 4, 1)
-    app._clamp_session_date("probe_date", None, None)
+    guided_planning._clamp_session_date("probe_date", None, None)
     assert app.st.session_state["probe_date"] == date(2027, 4, 1)
-    app._clamp_session_date("missing_key", date(2027, 3, 1), None)  # absent key: no-op
+    guided_planning._clamp_session_date("missing_key", date(2027, 3, 1), None)  # absent key: no-op
 
 
 # ============================================================ Export tab errors

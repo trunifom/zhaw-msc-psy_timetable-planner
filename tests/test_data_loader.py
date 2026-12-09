@@ -246,7 +246,7 @@ def test_empty_dataframe_returns_empty_list_without_raising():
 # slot" patterns found in the real catalog: PF3 (six lecturers, no
 # distinguishing suffix at all in the title) and the newly added ANW7 (three
 # lecturers, likewise undistinguished) - see
-# app._has_undistinguished_parallel_offerings, which is UI-layer and not
+# guided_planning._has_undistinguished_parallel_offerings, which is UI-layer and not
 # covered here (this project's automated tests don't cover src/app.py, see
 # docs/TESTING-README.md "What isn't covered").
 

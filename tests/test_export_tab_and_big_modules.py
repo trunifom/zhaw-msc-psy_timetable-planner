@@ -20,6 +20,8 @@ from streamlit.testing.v1 import AppTest
 
 import app
 import course_logic
+import export_tab
+import ui_labels
 from export import generate_ics_download
 from models import ZHAWModule
 from scheduler import find_time_conflicts
@@ -106,8 +108,8 @@ def texts(at: AppTest, kind: str) -> list[str]:
 
 
 def test_threshold_helper():
-    assert not app._starts_without_components(course_logic.BIG_MODULE_MIN_COMPONENTS - 1)
-    assert app._starts_without_components(course_logic.BIG_MODULE_MIN_COMPONENTS)
+    assert not course_logic._starts_without_components(course_logic.BIG_MODULE_MIN_COMPONENTS - 1)
+    assert course_logic._starts_without_components(course_logic.BIG_MODULE_MIN_COMPONENTS)
     assert course_logic.BIG_MODULE_MIN_COMPONENTS == 5
 
 
@@ -300,18 +302,18 @@ def test_plan_variant_label_uses_display_names_and_skips_common_rows():
     group_a = mk(modulname="BIG1-1 Kurs Gruppe A")
     whole = mk(modulname="BIG1-1 Kurs Ganzklasse", datum=date(2027, 3, 8))
     plain = mk(modulname="BIG1-1 Kurs", datum=date(2027, 3, 15))
-    assert app._plan_variant_label(group_a) == "Gruppe A"
-    assert app._plan_variant_label(whole) == ""
-    assert app._plan_variant_label(plain) == ""
+    assert ui_labels._plan_variant_label(group_a) == "Gruppe A"
+    assert ui_labels._plan_variant_label(whole) == ""
+    assert ui_labels._plan_variant_label(plain) == ""
 
 
 def test_plan_course_title_has_no_code_group_or_exam_suffix():
-    assert app._plan_course_title(mk(modulname="BIG1-1 Beratung bei Medien Gruppe A")) == "Beratung bei Medien"
-    assert app._plan_course_title(mk(modulname="BIG1-1 Beratung bei Medien / Prüfung")) == "Beratung bei Medien"
+    assert course_logic._plan_course_title(mk(modulname="BIG1-1 Beratung bei Medien Gruppe A")) == "Beratung bei Medien"
+    assert course_logic._plan_course_title(mk(modulname="BIG1-1 Beratung bei Medien / Prüfung")) == "Beratung bei Medien"
 
 
 def test_summary_for_selection_labels_modules_like_the_guided_planning():
     rows = course_rows(1) + course_rows(2, wochentag="dienstag", first=date(2027, 3, 2))
-    summary = app.build_plan_summary_for_selection(rows)
-    assert summary.modules[0].label == app._module_group_display("BIG1", rows)
+    summary = export_tab.build_plan_summary_for_selection(rows)
+    assert summary.modules[0].label == course_logic._module_group_display("BIG1", rows)
     assert [c.title for c in summary.courses] == ["Kurs 1", "Kurs 2"]

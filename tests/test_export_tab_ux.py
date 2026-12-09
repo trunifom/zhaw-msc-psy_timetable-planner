@@ -43,8 +43,8 @@ def test_semester_label(day, expected):
 
 
 def test_export_file_names_carry_the_semester():
-    assert app._export_file_stem(date(2027, 3, 1)) == "ZHAW_Stundenplan_FS27"
-    assert app._export_file_stem(None) == "ZHAW_Stundenplan"
+    assert export_tab._export_file_stem(date(2027, 3, 1)) == "ZHAW_Stundenplan_FS27"
+    assert export_tab._export_file_stem(None) == "ZHAW_Stundenplan"
 
 
 # ---------------------------------------------------------------- the screen
