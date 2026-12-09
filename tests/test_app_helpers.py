@@ -1191,12 +1191,21 @@ def test_survey_widget_uses_configured_url_for_link_and_qr(monkeypatch):
     app._render_survey_widget()
 
     assert 'href="https://example.org/survey?id=first&amp;round=2"' in rendered[0]
-    qr_data = app._survey_qr_data_url(url)
+    qr_data = app._qr_data_url(url)
     assert qr_data in rendered[0]
     actual_image = Image.open(io.BytesIO(base64.b64decode(qr_data.split(",", 1)[1]))).convert("RGB")
     expected_image = qrcode.make(url).get_image().convert("RGB")
     assert ImageChops.difference(actual_image, expected_image).getbbox() is None
-    assert app._survey_qr_data_url(url) != app._survey_qr_data_url(url + "different")
+    assert app._qr_data_url(url) != app._qr_data_url(url + "different")
+
+
+def test_feedback_qr_is_generated_locally_without_a_third_party_service(monkeypatch):
+    rendered = []
+    monkeypatch.setattr(app.st, "markdown", lambda text, **kwargs: rendered.append(text))
+    app._render_feedback_widget()
+    html = rendered[0]
+    assert "qrserver" not in html and "https://api." not in html
+    assert 'src="data:image/png;base64,' in html
 
 
 @pytest.mark.parametrize(

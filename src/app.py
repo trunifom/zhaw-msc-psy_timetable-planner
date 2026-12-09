@@ -507,21 +507,18 @@ def _render_feedback_widget() -> None:
     No mail server is available on Streamlit Community Cloud, so this
     doesn't try to submit a form anywhere: it's a mailto: link (opens the
     user's own email client) plus a QR code encoding that same link for
-    scanning with a phone. The QR image is fetched by the browser directly
-    from a public QR-code API (api.qrserver.com) rather than generated
-    server-side, which was a deliberate choice (2026-09-01) to avoid adding
-    a new Python dependency (qrcode/Pillow) to requirements.txt/
-    environment.yaml - see [[project-conventions]]-style deployment
-    caution after past numpy-pin/conda-env issues in this repo. The mailto
-    link only ever encodes the FEEDBACK_EMAIL address plus a translated
-    subject/body - no user data is sent to that API.
+    scanning with a phone. The QR image is generated locally (qrcode is a
+    dependency anyway for the survey QR): since 2026-12 nothing is fetched
+    from a third-party QR service, so a visitor's browser never contacts one
+    just because the page is open. The mailto link only encodes the
+    FEEDBACK_EMAIL address plus a translated subject/body.
 
     Recipient address: settings.FEEDBACK_EMAIL, not hardcoded here, so it
     can be changed in one place (src/settings.py) without touching this
     function.
     """
     mailto = f"mailto:{settings.FEEDBACK_EMAIL}?subject={quote(t('feedback.mail_subject'))}&body={quote(t('feedback.mail_body'))}"
-    qr_src = f"https://api.qrserver.com/v1/create-qr-code/?size=180x180&data={quote(mailto, safe='')}"
+    qr_src = _qr_data_url(mailto)
 
     position_class = " zp-feedback-bug-below" if settings.SHOW_SURVEY_WIDGET else ""
     st.markdown(
@@ -544,9 +541,9 @@ def _render_feedback_widget() -> None:
 
 
 @lru_cache(maxsize=8)
-def _survey_qr_data_url(url: str) -> str:
-    """Generate the survey QR locally from the same URL used by the link."""
-    image = qrcode.make(url)
+def _qr_data_url(text: str) -> str:
+    """A QR code for `text` (a URL or mailto: link) as a PNG data URL, generated locally."""
+    image = qrcode.make(text)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
@@ -554,7 +551,7 @@ def _survey_qr_data_url(url: str) -> str:
 
 def _render_survey_widget() -> None:
     url = escape(settings.SURVEY_URL, quote=True)
-    qr_src = _survey_qr_data_url(settings.SURVEY_URL)
+    qr_src = _qr_data_url(settings.SURVEY_URL)
     st.markdown(
         f"""
         <details class="zp-feedback zp-survey">
