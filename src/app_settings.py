@@ -180,17 +180,28 @@ ExportPlacement = Literal["main", "sidebar"]
 
 EXPORT_SECTION_PLACEMENT: ExportPlacement = "main"
 """
-Where the Export section (Excel/ICS download buttons, gated behind the
-"Planung abgeschlossen" checkbox - that gating logic is unchanged either
-way) is shown:
-- "main" (default): as its own, clearly visible "4 Exportieren" card in
-  the main area, right after the result tabs - the actual payoff moment of
-  the whole upload-to-export flow, the same way Calendly treats "add to
-  calendar" as the payoff of its scheduling flow (docs/UX-OPTIMIERUNGEN-
-  README.md, Hauptpunkt 6).
+Where the Export section (recap of the selection + calendar/Excel
+downloads; there is no confirmation checkbox in front of them any more) is
+shown:
+- "main" (default): as its own "Export" tab in the tab strip, right after
+  "Konfliktanalyse" - the payoff of the whole upload-to-export flow has to
+  be visible in the tab strip, not hidden below the tab content (the former
+  card below the tabs was overlooked).
 - "sidebar": the app's original placement, tucked below the upload cards
   in the sidebar - functionally identical, but easy to overlook given it's
   the actual goal of the whole tool.
+"""
+
+SHOW_PLAN_DOCUMENT_EXPORT: bool = False
+"""
+Whether the Export tab offers the printable PDF "Planübersicht" (chosen
+modules and courses, exam dates, typical week, clashes, all dates by
+calendar week; see src/plan_document.py) as a third download next to the
+calendar file and the Excel sheet.
+
+Default `False`: the document is fully implemented and unit-tested but
+deliberately NOT shown yet - set to `True` to switch it on, nothing else
+has to change.
 """
 
 # ==========================================

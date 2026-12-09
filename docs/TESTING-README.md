@@ -914,3 +914,23 @@ Neue Tests decken die Befunde aus der Analyse von `Vorlesungsdaten MSc FS27.xlsx
 Doppelzeilen/ECTS/Raum im Loader und Export, Modultitel/Legende ohne doppelten Code, Spezialtermine ausserhalb des Semesters.
 Für einen Gesamtlauf mit echten Daten: App starten, `data/real/Vorlesungsdaten MSc FS27.xlsx` hochladen, "Alle auswählen",
 alle Tabs prüfen (erwartet: keine `stException`, A11 mit Wahl je Gruppe/Halbklasse/Teilklasse).
+
+## Export-Reiter, grosse Module und PDF-Planübersicht (2026-12)
+
+- `tests/test_pdf_writer.py`: der eigene Mini-PDF-Writer. Ein kleiner Test-Parser prüft die Datei "hart": Header/Trailer,
+  Xref-Offsets zeigen auf das richtige Objekt, Seitenbaum, Inhalts-Streams (komprimiert und unkomprimiert), UTF-16-Metadaten,
+  Escaping von Klammern/Backslash/Umlauten, Ersatz nicht darstellbarer Zeichen, Textbreiten und Zeilenumbruch.
+- `tests/test_plan_document.py`: Zusammenfassung (`build_plan_summary`: Module/Kurse/Gruppen, Zeitfenster, Prüfungen,
+  Slot-Hinweis, Konflikte, undatierte Zeilen, Hooks) und PDF (Inhalt, Fusszeile "Seite i von n", wiederholte Tabellenkopfzeile,
+  Leerauswahl, Wochenraster mit Wochenende/Randzeiten, extrem lange Titel, Sonderzeichen, Determinismus). Mit der echten
+  FS27-Datei (falls vorhanden) zusätzlich ein Konsistenzlauf.
+- `tests/test_export_tab_and_big_modules.py` (Streamlit-`AppTest`, synthetische Daten, Upload-Feld ersetzt):
+  grosse Module starten ohne vorgewählte Kurse, Anhaken/Abhaken, Konflikt erst bei beiden kollidierenden Kursen,
+  Zurücksetzen beim erneuten Wählen, Prüfungs-Slot-Hinweis nur für gewählte Kurse; Export-Reiter (Position, kein
+  Bestätigungs-Häkchen, Übersicht, ICS/Excel immer, PDF nur mit Flag, Hinweise ohne Auswahl/Datei, Sidebar-Variante).
+- `tests/test_scheduler.py`: Regression - `find_time_conflicts` stürzte mit `TypeError` ab, wenn eine datierte und eine
+  undatierte Zeile am selben Wochentag überlappten (Sortierung von Signaturen mit `None`-Datum); jetzt `frozenset`.
+- Manuell (Playwright, echte MSc-FS27-Datei): A11 wählen -> keine Kurse vorgewählt; A11-1/A11-2 anhaken -> 22 Termine,
+  0 Konflikte; Export-Reiter zeigt genau diese zwei Kurse. PDF-Layout zusätzlich mit Ghostscript/pdftoppm gerendert und
+  für alle realen und fiktiven Testdateien (bis 1181 Zeilen = 68 Seiten, ca. 1 s) ohne Ghostscript-Meldung geöffnet.
+

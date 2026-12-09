@@ -41,6 +41,23 @@ def test_overlapping_times_same_weekday_conflict_when_undated():
     assert {conflicts[0][0].modulname, conflicts[0][1].modulname} == {"Modul A", "Modul B"}
 
 
+def test_dated_and_undated_row_on_same_weekday_conflict_without_crashing():
+    # Regression: the dedupe key sorted signatures that start with the date;
+    # comparing None (undated) with a date raised a TypeError.
+    dated = make_module(modulname="Mit Datum", startzeit="08:00", endzeit="10:00", datum=date(2026, 9, 14))
+    undated = make_module(modulname="Ohne Datum", startzeit="09:00", endzeit="11:00")
+    conflicts = find_time_conflicts([dated, undated])
+    assert len(conflicts) == 1
+    assert find_time_conflicts([undated, dated]) == [(undated, dated)]
+
+
+def test_same_pair_is_reported_once_regardless_of_order_and_duplicates():
+    a = make_module(modulname="Modul A", startzeit="08:00", endzeit="10:00", datum=date(2026, 9, 14))
+    b = make_module(modulname="Modul B", startzeit="09:00", endzeit="11:00", datum=date(2026, 9, 14))
+    a_copy = a.model_copy()
+    assert len(find_time_conflicts([a, b, a_copy])) == 1
+
+
 def test_non_overlapping_times_same_weekday_no_conflict():
     a = make_module(modulname="Modul A", startzeit="08:00", endzeit="10:00")
     b = make_module(modulname="Modul B", startzeit="10:30", endzeit="12:00")

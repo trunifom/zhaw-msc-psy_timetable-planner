@@ -52,7 +52,8 @@ Funktionen später ohne Codeänderung wieder aktiviert werden können.
 | `DEFAULT_THEME` | `"light" \| "dark" \| "auto"` | `"auto"` | Start-Theme für neue Besucher:innen, auch bei ausgeblendetem Umschalter. |
 | `CHART_TITLE_STYLE` | `"label" \| "headline"` | `"headline"` | Dashboard-Chart-Überschriften als neutrales Label oder als datengetriebene Aussage. |
 | `SHOW_STEP_PROGRESS_INDICATOR` | `bool` | `True` | Zeigt den benannten Schritt-Fortschritt ("1 Datei hochladen → …") unter der Schnellstart-Karte. |
-| `EXPORT_SECTION_PLACEMENT` | `"main" \| "sidebar"` | `"main"` | Export-Bereich als eigene Karte im Hauptbereich oder wie bisher in der Sidebar. |
+| `EXPORT_SECTION_PLACEMENT` | `"main" \| "sidebar"` | `"main"` | Export als eigener Reiter "Export" oder wie bisher in der Sidebar. |
+| `SHOW_PLAN_DOCUMENT_EXPORT` | `bool` | `False` | Zeigt im Export-Reiter zusätzlich die Planübersicht als PDF (entwickelt und getestet, noch nicht freigeschaltet). |
 
 *(Diese Tabelle wächst mit jedem weiteren Flag - siehe die einzelnen
 Abschnitte unten für Details. Neue Einträge werden in dem Commit ergänzt,
@@ -256,7 +257,7 @@ korrekt die berechnete Aussage (z.B. "📌 Dienstag ist dein dichtester Tag
 Fortschrittsindikator für den gesamten Ablauf erscheint: "✓ 1 Datei
 hochladen → ▶ 2 Module wählen → 3 Plan prüfen → 4 Exportieren". Jeder
 Schritt wird anhand des bestehenden Session-Zustands (Datei hochgeladen?
-Module ausgewählt? Planung abgeschlossen?) als erledigt (✓, grün),
+Module ausgewählt?) als erledigt (✓, grün),
 aktuell (▶, blau) oder noch offen (grau, kein Icon) markiert.
 
 **Wichtig:** Rein ein Orientierungshinweis — es wird dadurch **nichts** an
@@ -298,27 +299,30 @@ sich jedes Mal sofort korrekt, kein Rerun-Lag.
 
 ## `EXPORT_SECTION_PLACEMENT`
 
-**Was:** Wo der Export-Bereich (Excel-/ICS-Download, weiterhin hinter der
-"Planung abgeschlossen"-Checkbox gesperrt — diese Gating-Logik ist
-unverändert) erscheint:
+**Was:** Wo der Export-Bereich (Übersicht der gewählten Module/Kurse, ICS-
+und Excel-Download) erscheint. Der Export ist **nicht** mehr hinter einer
+"Planung abgeschlossen"-Checkbox gesperrt: sobald etwas ausgewählt ist,
+kann es exportiert werden.
 
-- `"main"` (Default): als eigene, gut sichtbare "4 Exportieren"-Karte im
-  Hauptbereich, direkt nach den Ergebnis-Tabs — der eigentliche
-  Abschluss-Moment des gesamten Ablaufs, analog zu Calendlys "Add to
-  calendar" als Payoff-Moment (`docs/UX-OPTIMIERUNGEN-README.md`,
-  Hauptpunkt 6).
+- `"main"` (Default): als eigener Reiter **"Export"** in der Tab-Leiste,
+  direkt nach "Konfliktanalyse". (Die frühere Karte unterhalb der Tab-
+  Inhalte wurde übersehen und ist entfallen.)
 - `"sidebar"`: die ursprüngliche Platzierung unterhalb der Upload-Karten
-  in der Sidebar — funktional identisch, aber leicht zu übersehen, obwohl
-  der Export das eigentliche Ziel des gesamten Tools ist.
+  in der Sidebar (zeigt die Auswahl erst ab dem zweiten Rerun, weil die
+  Sidebar vor der Geführten Planung gerendert wird).
 
-**Code-Stelle:** `app.render_sidebar()` rendert den Export-Bereich nur noch,
-wenn `settings.EXPORT_SECTION_PLACEMENT == "sidebar"`; `app.main()` rendert
-ihn bei `"main"` stattdessen als eigene `card("export-section")` nach dem
-letzten Tab. `render_export_section()` selbst ist in beiden Fällen
-unverändert dieselbe Funktion — nur die Aufrufstelle unterscheidet sich.
+**Code-Stelle:** `app._main_tab_specs()` fügt den Reiter `"export"` nur bei
+`"main"` hinzu; `app.main()` rendert darin `render_export_section()`.
+`render_sidebar()` rendert den Bereich nur bei `"sidebar"`.
 
-**Live verifiziert:** Playwright-Test für beide Werte — bei `"main"`
-erscheint die Export-Karte korrekt im Hauptbereich (Checkbox + beide
-Download-Buttons funktionieren, Sperrzustand vor dem Abhaken korrekt
-sichtbar), bei `"sidebar"` erscheint sie wie zuvor in der Sidebar. In
-beiden Fällen genau 1 Checkbox auf der Seite (keine Dopplung).
+## `SHOW_PLAN_DOCUMENT_EXPORT`
+
+**Was:** Ob der Export-Reiter zusätzlich die **Planübersicht als PDF**
+anbietet (gewählte Module und Kurse mit Gruppen/Dozierenden, Prüfungstermine,
+typische Woche als Raster, Überschneidungen, alle Termine nach Kalenderwoche).
+
+**Default `False`:** Das Dokument ist vollständig entwickelt und getestet
+(`src/plan_document.py`, `src/pdf_writer.py`, `tests/test_plan_document.py`,
+`tests/test_pdf_writer.py`), wird aber bewusst noch nicht angezeigt.
+Einschalten: Flag auf `True` setzen, sonst ist nichts zu ändern.
+

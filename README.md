@@ -37,7 +37,8 @@ Besonders unterstützt werden:
 - **Konflikte innerhalb eines Kurses gibt es nicht** (Kurs-Nr + Modul-Nr + Herkunft gleich, siehe Abschnitt "Konfliktlogik"): parallele Gruppen desselben Kurses dürfen gleichzeitig stattfinden, ohne einen Konflikt zu erzeugen. Konflikte mit *anderen* Kursen bleiben bestehen, auch wenn mehrere Gruppen angewählt sind.
 - Konfliktanalyse-Tab, Karte **"Gruppen im Detail"**: pro Gruppe eines gewählten Kurses, ob sie frei ist oder mit welchen anderen Kursen sie kollidiert (z. B. "AKP10-1 (3x)"), plus Hinweise wie "ohne Konflikt wärst du in Gruppe B". Auch bereits abgewählte Gruppen erscheinen dort, als "Was wäre wenn"-Information.
 - Der Upload meldet Zeilen, die wegen ungültiger Werte (z. B. unvollständige Uhrzeit) nicht importiert werden konnten, mit der Anzahl in der Oberfläche - nicht mehr nur im Server-Log. Eine unbrauchbare Datei (fehlende Pflichtspalten) wird als solche gemeldet und nicht als "unerwarteter Fehler".
-- Der Export ist ohne ausgewählte Module gesperrt (Hinweis statt Export des gesamten Kurskatalogs).
+- **Export-Reiter** (neben "Konfliktanalyse"): zeigt nochmals alle gewählten Module und Kurse (mit Gruppen, Terminen, Zeitraum) und bietet den Kalender-Export (ICS für Outlook & Co.) sowie Excel zum Download an - ohne Bestätigungs-Häkchen, sobald etwas gewählt ist. Ohne ausgewählte Module gibt es nur einen Hinweis (nie den Export des gesamten Kurskatalogs). Eine **PDF-Planübersicht** (Module/Kurse, Prüfungstermine, typische Woche, Überschneidungen, alle Termine nach Kalenderwoche; `src/plan_document.py`) ist fertig entwickelt und getestet, aber per `SHOW_PLAN_DOCUMENT_EXPORT = False` noch ausgeblendet.
+- **Grosse Module (ab 5 Kursen, z. B. A11)** starten ohne vorgewählte Kurse: man hakt nur die Kurse an, die man besucht - Vorschau und Konfliktanalyse enthalten dadurch nur diese. Kleinere Module starten wie bisher mit allen Kursen.
 - **Schnellstart-Karte** (oben): ein Einleitungssatz, die drei Schritte, Dauer/Voraussetzung in einer Zeile und der Hinweis "ersetzt keine Kursanmeldung"; Details zur Kursliste hinter einem "ℹ️ Hilfe"-Button. Die Karte klappt sich nach dem ersten Upload von selbst zu (ausklappbar bleibt sie).
 - Die Auswahltabellen in Schritt 2 zeigen nur noch die für Studierende relevanten Spalten (Modulgruppe, Kurse, Termine, Prüfungen, Zeitraum); der interne "Modul-Key" ist ausgeblendet, die Spalte "Quelle" erscheint nur, wenn eine Zusatzliste hochgeladen wurde.
 - "Quelle"-Spalte in allen Übersichtstabellen zeigt für jede Zeile eindeutig "BSc" oder "MSc" (nie eine leere Zelle)
@@ -64,6 +65,7 @@ Besonders unterstützt werden:
 - Übersichtlichkeit für Einsteiger:innen: positiv formulierte Erfolgsmeldung bei konfliktfreier Auswahl ("🎉 Keine Zeitkonflikte..."), sichtbarer Hinweis wenn eine Grafik/Tabelle aus Platzgründen nur einen Ausschnitt zeigt (z. B. "Zeigt die 8 grössten von X Konflikten"), Dashboard zeigt bei Abwesenheitskonflikten nur den Status der aktuellen Auswahl und verweist für die volle Aufschlüsselung auf den Konfliktanalyse-Tab statt dieselbe Tabelle doppelt anzuzeigen
 - Export:
 	- XLSX
+	- PDF-Planübersicht (`src/plan_document.py` auf dem eigenen Mini-PDF-Writer `src/pdf_writer.py`, ohne zusätzliche Abhängigkeit; noch ausgeblendet, siehe `SHOW_PLAN_DOCUMENT_EXPORT`)
 	- ICS (alle aktuell ausgewählten Termine, chronologisch sortiert):
 		- Titel bleibt schlank, nur Prüfungen (⚠️) und Termine ohne Datum (❓) werden optisch markiert
 		- Beschreibung mit Dozent:in, Modul-/Kurs-Nr, Modulart, ECTS, Anwesenheitspflicht
@@ -80,7 +82,7 @@ Besonders unterstützt werden:
 - Import/Bereinigung: [src/data_loader.py](src/data_loader.py)
 - Domänenmodell: [src/models.py](src/models.py)
 - Konfliktlogik: [src/scheduler.py](src/scheduler.py)
-- Exportlogik: [src/export.py](src/export.py)
+- Exportlogik: [src/export.py](src/export.py), PDF-Planübersicht: [src/plan_document.py](src/plan_document.py) und [src/pdf_writer.py](src/pdf_writer.py)
 - Übersetzungen: [src/i18n.py](src/i18n.py)
 - i18n-Konventionen: [docs/i18n-README.md](docs/i18n-README.md)
 - Test-Suite im Detail: [docs/TESTING-README.md](docs/TESTING-README.md)
@@ -119,7 +121,7 @@ streamlit run src/app.py
 2. Im Tab "Geführte Planung" Verfügbarkeit angeben (2a, optional) und Module/Kurse wählen (2b) - eine Zusammenfassung ("N Module übernommen · M Termine · X ECTS") bestätigt die Auswahl
 3. Unter "Schritt 3" die Vorschau prüfen; direkt darunter steht der Konfliktstatus (Details im Tab "Konfliktanalyse", die Tableiste bleibt beim Scrollen sichtbar)
 4. Im Tab "Dashboard" Semesterüberblick, im Tab "Wochenplan" die Verteilung pro Tag prüfen
-5. Export am Ende freischalten und als XLSX/ICS herunterladen (die Excel-Datei ist chronologisch sortiert, mit echten Datums-/Zeitwerten; zweites Blatt "Nach Modul")
+5. Im Reiter "Export" die Übersicht prüfen und als ICS (Outlook-Kalender) oder XLSX herunterladen (die Excel-Datei ist chronologisch sortiert, mit echten Datums-/Zeitwerten; zweites Blatt "Nach Modul")
 
 Die drei Auswahltabellen in Schritt 2 (Modulbasiert/Nach Kursname/"Alle Termine darstellen") nutzen eine native Zeilenauswahl (`st.dataframe` mit `on_select`/`selection_mode`, seit Streamlit 1.35) statt der früheren Checkbox-Spalte, deren Klick-Erkennung per Playwright als zuverlässig defekt bestätigt war (siehe docs/TESTING-README.md für die Vorgeschichte dieses Wechsels). Die neue Zeilenauswahl ist deutlich zuverlässiger, aber nicht hundertprozentig frei von demselben Grundproblem: ein Klick direkt nach dem Ändern eines Filters kann in seltenen Fällen (per Playwright reproduziert) für genau diesen einen Rerun eine veraltete Auswahl melden und dadurch verloren gehen - ein Hinweis unter der Tabelle ("Prüfe nach dem Anklicken kurz die Zahl ... Aktuell ausgewählt") macht das sichtbar, statt dass es unbemerkt bleibt.
 

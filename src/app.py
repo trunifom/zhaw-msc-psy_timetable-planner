@@ -93,6 +93,7 @@ try:
     from scheduler import find_time_conflicts, find_critical_first_session_conflicts, is_same_course
     from models import ZHAWModule
     from export import prepare_timetable_for_export, generate_excel_download, generate_ics_download, multi_slot_exam_keys
+    from plan_document import build_plan_summary, generate_plan_pdf, format_period
     MODULES_AVAILABLE = True
     # Streamlit re-executes this whole script on every user interaction, but
     # `logger` itself (fetched via logging.getLogger) is a singleton that
@@ -853,9 +854,6 @@ def init_session_state() -> None:
         flag - none of them need to know there are two separate uploads.
       - conflicts: cached output of scheduler.find_time_conflicts() over
         processed_modules (recomputed on each upload/removal change).
-      - planning_finalized: bool gate for render_export_section() - the
-        student must explicitly tick a checkbox before downloads unlock
-        (see render_export_section for the rationale).
       - selected_modules: List[ZHAWModule] - the subset of processed_modules
         the student has chosen via the guided-planning tab; this is what
         drives the dashboard/timetable/conflicts/export views.
@@ -874,6 +872,10 @@ def init_session_state() -> None:
         render_guided_planning's "module" mode docstring). Everything is
         included by default (opt-out, not opt-in), so this list is normally
         empty and only grows when a student actively excludes something.
+      - module_defaults_applied: list of module keys whose "start unchecked"
+        default (modules with >= BIG_MODULE_MIN_COMPONENTS courses, e.g.
+        FS27 A11) was already applied; created lazily by guided planning
+        and pruned to the currently selected modules.
       - selected_course_bases: list of "course" selection-mode base-course
         titles (see _split_course_variant - the RAW, non-lowercased base
         title, a different key format from selected_module_keys above) the
@@ -931,8 +933,6 @@ def init_session_state() -> None:
         st.session_state.processed_modules = []
     if 'conflicts' not in st.session_state:
         st.session_state.conflicts = []
-    if 'planning_finalized' not in st.session_state:
-        st.session_state.planning_finalized = False
     if 'selected_modules' not in st.session_state:
         st.session_state.selected_modules = []
     if 'filters_initialized' not in st.session_state:
@@ -1303,13 +1303,6 @@ def handle_file_upload(uploaded_file: Any, ist_zusatzmodul: bool = False) -> Non
             st.session_state.excluded_module_components = []
             st.session_state.selected_course_bases = []
             st.session_state.selected_row_ids = []
-            # A brand-new upload invalidates any earlier "yes, I'm finished
-            # planning" confirmation from render_export_section() - without
-            # this reset, a student who finalized once would see the export
-            # buttons appear immediately for a completely new/different
-            # schedule, without ever re-ticking the checkbox (see the bug
-            # this fixes at the other three reset sites in this file).
-            st.session_state.planning_finalized = False
             st.toast(t("upload.success"), icon=":material/check_circle:")
             _warn_if_rows_dropped(load_stats)
             _warn_if_dates_missing(st.session_state[modules_key])
@@ -1352,9 +1345,6 @@ def handle_file_upload(uploaded_file: Any, ist_zusatzmodul: bool = False) -> Non
                 st.session_state.excluded_module_components = []
                 st.session_state.selected_course_bases = []
                 st.session_state.selected_row_ids = []
-                # See the comment at the CSV branch above for why this reset
-                # is needed here too.
-                st.session_state.planning_finalized = False
                 st.toast(t("upload.success_sheet", sheet_name=sheet_name), icon=":material/check_circle:")
                 _warn_if_rows_dropped(load_stats)
                 _warn_if_dates_missing(st.session_state[modules_key])
@@ -1427,21 +1417,77 @@ def _warn_if_dates_missing(modules: List) -> None:
         st.warning(t("upload.dates_missing", count=missing))
 
 
+def _plan_variant_label(module: Any) -> str:
+    """Readable group of one row for the plan overview/PDF ("Halbklasse 1 · Gruppe A"; "" = none)."""
+    return " · ".join(_variant_display_name(value) for _dim, value in _variant_parts(module))
+
+
+def _plan_course_title(module: Any) -> str:
+    """Plain course title of one row: no group marker, no exam suffix, no course code."""
+    base = _split_course_variant(module.modulname)[0]
+    return _strip_code_prefix(base, str(getattr(module, "kurs_nr", "") or ""))
+
+
+def build_plan_summary_for_selection(modules: List) -> Any:
+    """
+    The student's selection as a plan_document.PlanSummary, built with this
+    app's own grouping knowledge (module keys/labels, group variants incl.
+    the title-derived overrides, plain course titles). Shared by the Export
+    tab's on-screen overview and the plan PDF so both always agree.
+    """
+    return build_plan_summary(
+        modules,
+        undecided_courses=_undecided_group_courses(modules, st.session_state.get("processed_modules") or []),
+        module_key=_module_group_key,
+        module_label=_module_group_display,
+        variant_label=_plan_variant_label,
+        title_of=_plan_course_title,
+    )
+
+
+def _render_export_overview(summary: Any) -> None:
+    """Compact recap of what will be exported: counts, then one small table per module."""
+    st.markdown(f"**{t('export.overview_heading')}**")
+    st.caption(
+        t(
+            "export.overview_counts",
+            modules=len(summary.modules),
+            courses=len(summary.courses),
+            sessions=len(summary.regular_sessions),
+            exams=len(summary.exams),
+        )
+    )
+    for module in summary.modules:
+        rows = []
+        for course in module.courses:
+            group = ", ".join(course.groups)
+            if course.group_open:
+                group = (group + " " if group else "") + t("export.group_open")
+            rows.append(
+                {
+                    t("export.col_course"): course.code,
+                    t("export.col_title"): course.title + (" 🎓" if course.zusatz else ""),
+                    t("export.col_group"): group or "–",
+                    t("export.col_sessions"): course.sessions,
+                    t("export.col_exams"): course.exams,
+                    t("export.col_period"): format_period(course.first_date, course.last_date) or "–",
+                }
+            )
+        st.markdown(f"{module.label}")
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
 def render_export_section(modules: List) -> None:
     """
-    Renders the download button and handles the export logic pipeline.
-    Transforms module objects to dataframe, then serializes to Excel.
+    Content of the "Export" tab: a recap of the chosen modules/courses, then
+    the downloads - calendar file (ICS, for Outlook and any other calendar
+    app) first, Excel second. Optionally (settings.SHOW_PLAN_DOCUMENT_EXPORT,
+    off by default) a printable PDF overview of the whole plan.
 
-    UX note - the "planning finalized" gate:
-    Export (Excel + ICS download buttons) is deliberately locked behind the
-    `planning_finalized` checkbox below rather than being available as soon
-    as any module is selected. This is intentional: a student may still be
-    experimenting with the guided-planning filters/selection, and exporting
-    a half-finished, still-changing selection invites confusion (stale
-    files, wrong ECTS totals, etc.). Requiring an explicit checkbox forces a
-    conscious "yes, this is my final selection" confirmation before any file
-    is generated/downloaded, rather than silently offering a download of
-    whatever happens to be selected at the moment.
+    There is deliberately NO confirmation checkbox in front of the downloads
+    (an earlier "Planung abgeschlossen" gate was removed on user request):
+    as soon as something is selected it can be exported, and re-exporting
+    after a change is free.
     """
     st.subheader(t("export.subheader"))
 
@@ -1452,23 +1498,12 @@ def render_export_section(modules: List) -> None:
         st.info(t("export.no_selection"))
         return
 
-    st.session_state.planning_finalized = st.checkbox(
-        t("export.finalize_checkbox"),
-        value=st.session_state.planning_finalized,
-        help=t("export.finalize_help"),
-    )
-
-    if not st.session_state.planning_finalized:
-        st.info(t("export.locked_info"))
-        return
-
     try:
         with st.spinner(t("export.spinner")):
-            # 1. Daten über die Business-Logik (export.py) transformieren
+            # 1. Business logic lives in export.py / plan_document.py
             undecided_courses = _undecided_group_courses(modules, st.session_state.get("processed_modules") or [])
+            summary = build_plan_summary_for_selection(modules)
             export_data = prepare_timetable_for_export(modules, undecided_courses=undecided_courses)
-
-            # 2. Binären Excel-Stream generieren
             excel_bytes = generate_excel_download(export_data)
             semester_start, _semester_end = _semester_date_bounds(
                 st.session_state.get("processed_modules") or modules
@@ -1479,38 +1514,57 @@ def render_export_section(modules: List) -> None:
                 fallback_date=semester_start,
                 undecided_courses=undecided_courses,
             )
-
-            # 3. Streamlit Download-Widget rendern
-            st.download_button(
-                label=t("export.download_excel"),
-                data=excel_bytes,
-                file_name="ZHAW_Planner_Export.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                help=t("export.download_excel_help")
+            pdf_bytes = (
+                generate_plan_pdf(summary, title=t("export.pdf_title"))
+                if settings.SHOW_PLAN_DOCUMENT_EXPORT
+                else None
             )
 
+        _render_export_overview(summary)
+
+        # 2. Downloads - calendar first: it is what most students want.
+        st.markdown(f"**{t('export.downloads_heading')}**")
+        st.download_button(
+            label=t("export.download_ics"),
+            data=ics_bytes,
+            file_name="ZHAW_Planner_Export.ics",
+            mime="text/calendar",
+            help=t("export.download_ics_help"),
+            type="primary",
+            key="download_ics",
+        )
+        st.caption(t("export.ics_import_hint"))
+        st.download_button(
+            label=t("export.download_excel"),
+            data=excel_bytes,
+            file_name="ZHAW_Planner_Export.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            help=t("export.download_excel_help"),
+            key="download_excel",
+        )
+        if pdf_bytes is not None:
             st.download_button(
-                label=t("export.download_ics"),
-                data=ics_bytes,
-                file_name="ZHAW_Planner_Export.ics",
-                mime="text/calendar",
-                help=t("export.download_ics_help"),
+                label=t("export.download_pdf"),
+                data=pdf_bytes,
+                file_name="ZHAW_Planer_Uebersicht.pdf",
+                mime="application/pdf",
+                help=t("export.download_pdf_help"),
+                key="download_pdf",
             )
 
-            if undecided_courses:
-                st.warning(t("export.groups_undecided_warning", courses=", ".join(undecided_courses)))
-            slot_exam_courses = sorted({k[0] for k in multi_slot_exam_keys(modules) if k[0]})
-            if slot_exam_courses:
-                st.caption(t("export.exam_slots_note", courses=", ".join(slot_exam_courses)))
-            modules_without_date = sum(1 for m in modules if getattr(m, "datum", None) is None)
-            st.caption(t("export.ics_summary", count=len(modules)))
-            if modules_without_date:
-                st.warning(t("export.ics_missing_dates", count=modules_without_date))
+        if undecided_courses:
+            st.warning(t("export.groups_undecided_warning", courses=", ".join(undecided_courses)))
+        if summary.slot_exam_courses:
+            st.caption(t("export.exam_slots_note", courses=", ".join(summary.slot_exam_courses)))
+        modules_without_date = sum(1 for m in modules if getattr(m, "datum", None) is None)
+        st.caption(t("export.ics_summary", count=len(modules)))
+        if modules_without_date:
+            st.warning(t("export.ics_missing_dates", count=modules_without_date))
     except Exception as e:
-        # A failure here means a student's finalized selection can't be
-        # downloaded at all - always unexpected (the export functions are
-        # meant to handle any valid module list) and worth a full traceback,
-        # not just the message, to actually track down.
+        # A failure here means a student's selection can't be downloaded at
+        # all - always unexpected (the export functions are meant to handle
+        # any valid module list) and worth a full traceback, not just the
+        # message, to actually track down.
         logger.exception(f"Export failed for {len(modules)} selected module(s).")
         st.error(t("export.error", error=_format_user_facing_error(e)))
 
@@ -2580,6 +2634,18 @@ def _component_display_label(fam_key: str, fam_items: List[Any], max_len: int = 
         return _truncate_text(base, max_len) or str(fam_key)[len("BASIS::"):]
     base = _truncate_text(_strip_code_prefix(base, fam_key), max_len)
     return f"{fam_key} · {base}" if base else str(fam_key)
+
+
+# A module with this many (or more) course components is a "pick what you
+# attend" module (FS27 A11: seven courses, students take two). For those the
+# components start UNCHECKED: pre-selecting all of them made the preview and
+# the conflict list explode with clashes between courses nobody attends.
+BIG_MODULE_MIN_COMPONENTS = 5
+
+
+def _starts_without_components(component_count: int) -> bool:
+    """True when a freshly selected module's components start unchecked (see BIG_MODULE_MIN_COMPONENTS)."""
+    return component_count >= BIG_MODULE_MIN_COMPONENTS
 
 
 def _component_selected_rows(rows: List[Any], included: bool, chosen_by_dim: dict[str, list[str]]) -> list[Any]:
@@ -5432,6 +5498,10 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
         # click can't accidentally clobber another module's exclusions
         # within the same rerun.
         excluded_components = set(st.session_state.get("excluded_module_components", []))
+        # Modules whose "start unchecked" default was already applied. Only
+        # modules that are still selected are remembered, so deselecting and
+        # re-selecting a module starts from the default again.
+        defaults_applied = set(st.session_state.get("module_defaults_applied", [])) & selected_keys
         for key, items in sorted(grouped_modules_all.items(), key=lambda pair: _module_group_display(pair[0], pair[1]).lower()):
             if key not in selected_keys:
                 continue
@@ -5444,6 +5514,12 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
             for module in non_exam_items:
                 fam_key = _module_course_family_key(module)
                 families.setdefault(fam_key, []).append(module)
+
+            starts_empty = _starts_without_components(len(families))
+            if key not in defaults_applied:
+                defaults_applied.add(key)
+                if starts_empty:
+                    excluded_components.update(f"{key}::{fam_key}" for fam_key in families)
 
             module_selected = []
             open_choices = 0
@@ -5487,7 +5563,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                     guided_step2_card.__exit__(None, None, None)
                     st.rerun()
 
-            with expander_col, st.expander(t("guided.module_components_expander", module=label), expanded=False):
+            with expander_col, st.expander(t("guided.module_components_expander", module=label), expanded=starts_empty):
                 # One uniform pattern for EVERY component (pilot feedback:
                 # A11-1/-2 showed a group multiselect while A11-3/-4 showed a
                 # checkbox - same concept, two different widgets, chosen only
@@ -5495,7 +5571,9 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                 # component gets the same "include" checkbox; if it ALSO has
                 # several groups, the group choice appears underneath as a
                 # refinement, not as a replacement.
-                st.caption(t("guided.components_intro", count=len(families)))
+                st.caption(
+                    t("guided.components_intro_pick" if starts_empty else "guided.components_intro", count=len(families))
+                )
                 fam_state: dict[str, tuple[bool, dict[str, list[str]]]] = {}
                 fam_dims = {fk: _component_group_dimensions(fi) for fk, fi in families.items()}
                 # Components that need a decision first, then the mandatory
@@ -5512,7 +5590,10 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                         st.markdown(
                             t("guided.components_choose_heading", count=n_choice)
                             if dims
-                            else t("guided.components_mandatory_heading", count=len(families) - n_choice)
+                            else t(
+                                "guided.components_plain_heading" if starts_empty else "guided.components_mandatory_heading",
+                                count=len(families) - n_choice,
+                            )
                         )
                     last_section = section
                     # Default is included (opt-out, not opt-in): the common
@@ -5609,6 +5690,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                     elif not is_included and not dims:
                         st.markdown(_component_status_badge({}, {}, False))
 
+                selected_exam_rows: list[Any] = []
                 if include_exams:
                     # An exam follows its course: dropped when the course is
                     # excluded or the exam belongs to a group the student did
@@ -5617,11 +5699,22 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                         included, chosen_for_exam = fam_state.get(_module_course_family_key(exam_row), (True, {}))
                         if _component_selected_rows([exam_row], included, chosen_for_exam):
                             module_selected.append(exam_row)
+                            selected_exam_rows.append(exam_row)
+
+                if not any(included for included, _ in fam_state.values()):
+                    # Nothing attended yet: say so right where the decision is
+                    # made, and keep the module "open" in the status table.
+                    open_choices += 1
+                    st.warning(t("guided.no_component_selected"))
 
                 st.caption(
-                    t("guided.module_caption", exams=len(exam_items), open=len(set(undecided_group_components)))
+                    t(
+                        "guided.module_caption",
+                        exams=len(selected_exam_rows) if include_exams else len(exam_items),
+                        open=len(set(undecided_group_components)),
+                    )
                 )
-                multi_slot_exams = _multi_slot_exam_courses(exam_items)
+                multi_slot_exams = _multi_slot_exam_courses(selected_exam_rows)
                 if include_exams and multi_slot_exams:
                     st.caption(t("guided.exam_slots_hint", courses=", ".join(multi_slot_exams)))
                 if undecided_group_components:
@@ -5655,6 +5748,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
         # components was initialized for why this is done once here rather
         # than inside the loop.
         st.session_state.excluded_module_components = sorted(excluded_components)
+        st.session_state.module_defaults_applied = sorted(defaults_applied)
 
         # Deduplicate selected modules by object identity. A single row can
         # end up added to `selected_modules` more than once here because the
@@ -6068,14 +6162,6 @@ def _render_upload_section() -> None:
             st.session_state.excluded_module_components = []
             st.session_state.selected_course_bases = []
             st.session_state.selected_row_ids = []
-            # A removed file means there is nothing left to have
-            # "finished planning" for - without this, a student who had
-            # already finalized once would see the export buttons appear
-            # immediately on their NEXT upload, without re-ticking the
-            # confirmation checkbox (render_export_section()'s own
-            # docstring calls this checkbox a "conscious yes, this is
-            # final" gate - a stale True value defeats that).
-            st.session_state.planning_finalized = False
             # Force the Zusatzmodule uploader widget below to remount
             # under a fresh key THIS SAME rerun (see
             # init_session_state()'s docstring for zusatz_uploader_
@@ -6128,9 +6214,6 @@ def _render_upload_section() -> None:
                     st.session_state.excluded_module_components = []
                     st.session_state.selected_course_bases = []
                     st.session_state.selected_row_ids = []
-                    # See the comment at the main-file-removed branch above
-                    # for why this reset is needed here too.
-                    st.session_state.planning_finalized = False
 
             # Rendered AFTER the Zusatz upload was processed above (not next to
             # the main summary): otherwise it would lag one rerun behind.
@@ -6888,7 +6971,7 @@ def render_raw_data() -> None:
 # ==========================================
 # 5. MAIN APPLICATION CONTROLLER
 # ==========================================
-def _guided_flow_step_statuses(has_file: bool, has_selection: bool, is_finalized: bool) -> list[tuple[str, str]]:
+def _guided_flow_step_statuses(has_file: bool, has_selection: bool) -> list[tuple[str, str]]:
     """
     (translated label, status) pairs for the four conceptual stages of the
     whole upload-to-export flow - "1 Datei hochladen" -> "2 Module wählen"
@@ -6898,7 +6981,7 @@ def _guided_flow_step_statuses(has_file: bool, has_selection: bool, is_finalized
     SHOW_STEP_PROGRESS_INDICATOR, and docs/UX-OPTIMIERUNGEN-README.md's
     Hauptpunkt 4).
 
-    Takes the three flags as plain booleans rather than reading
+    Takes the two flags as plain booleans rather than reading
     st.session_state directly - `has_selection` in particular can only be
     known once render_guided_planning() has returned THIS rerun (it lives
     inside a tab further down main()'s script), so computing it from
@@ -6910,9 +6993,10 @@ def _guided_flow_step_statuses(has_file: bool, has_selection: bool, is_finalized
     this trivially unit-testable without a real Streamlit session - see
     tests/test_app_helpers.py.
 
-    Export has no further "done" state of its own in this app (nothing
-    records "an export button was actually clicked") - it simply becomes
-    "current" once review is done, and stays the last stage either way.
+    Export has no "done" state of its own (nothing records that a download
+    was clicked) and is not locked behind a confirmation: as soon as
+    something is selected, reviewing the plan and exporting it are both
+    open ("current") at the same time.
     """
     labels = (
         t("app.step_progress.upload"),
@@ -6924,14 +7008,12 @@ def _guided_flow_step_statuses(has_file: bool, has_selection: bool, is_finalized
         statuses = ("current", "upcoming", "upcoming", "upcoming")
     elif not has_selection:
         statuses = ("done", "current", "upcoming", "upcoming")
-    elif not is_finalized:
-        statuses = ("done", "done", "current", "upcoming")
     else:
-        statuses = ("done", "done", "done", "current")
+        statuses = ("done", "done", "current", "current")
     return list(zip(labels, statuses))
 
 
-def _render_step_progress_indicator(slot: Any, has_file: bool, has_selection: bool, is_finalized: bool) -> None:
+def _render_step_progress_indicator(slot: Any, has_file: bool, has_selection: bool) -> None:
     """
     Fill `slot` (an `st.empty()` placeholder, reserved near the top of the
     page, right under the Quickstart card - see main()) with the compact,
@@ -6959,7 +7041,7 @@ def _render_step_progress_indicator(slot: Any, has_file: bool, has_selection: bo
     current step still stands out at a glance.
     """
     pieces = []
-    for label, status in _guided_flow_step_statuses(has_file, has_selection, is_finalized):
+    for label, status in _guided_flow_step_statuses(has_file, has_selection):
         if status == "done":
             pieces.append(badge(f"✓ {label}", kind="success"))
         elif status == "current":
@@ -6986,6 +7068,10 @@ def _main_tab_specs() -> list[tuple[str, str]]:
         ("timetable", t("app.tab.timetable")),
         ("conflicts", t("app.tab.conflicts")),
     ]
+    if settings.EXPORT_SECTION_PLACEMENT == "main":
+        # Own tab right after the review tabs: the payoff of the whole flow
+        # must be visible in the tab strip, not hidden below tab content.
+        specs.append(("export", t("app.tab.export")))
     if settings.SHOW_RAW_DATA_TAB:
         specs.append(("raw", t("app.tab.raw")))
     return specs
@@ -7104,7 +7190,6 @@ def main() -> None:
             step_progress_slot,
             has_file=bool(st.session_state.processed_modules),
             has_selection=bool(selected_modules),
-            is_finalized=bool(st.session_state.get("planning_finalized")),
         )
 
     # Render Content in Tabs
@@ -7133,26 +7218,20 @@ def main() -> None:
         else:
             render_conflict_analysis([], selected_modules, st.session_state.processed_modules)
 
+    # Export tab (settings.EXPORT_SECTION_PLACEMENT == "main"): recap of the
+    # selection + downloads. With "sidebar" the same section lives in the
+    # sidebar instead (render_sidebar()) and no tab exists.
+    if "export" in tabs_by_key:
+        with tabs_by_key["export"]:
+            if st.session_state.processed_modules:
+                render_export_section(selected_modules)
+            else:
+                st.subheader(t("export.subheader"))
+                st.info(t("export.no_file"))
+
     if "raw" in tabs_by_key:
         with tabs_by_key["raw"]:
             render_raw_data()
-
-    # Export as its own, clearly visible "4 Exportieren" card in the main
-    # area, right after the result tabs - the actual payoff moment of the
-    # whole upload-to-export flow (Calendly "add to calendar" pattern, see
-    # docs/UX-OPTIMIERUNGEN-README.md Hauptpunkt 6), rather than tucked
-    # away below the upload cards in the sidebar. Toggleable via settings.
-    # EXPORT_SECTION_PLACEMENT (see that flag's docstring); when set to
-    # "sidebar", render_sidebar() renders this same section there instead
-    # and nothing further happens here. render_export_section() itself
-    # already renders its own "📥 Export" st.subheader, so this card is
-    # given no title of its own (see card()'s docstring on empty titles)
-    # to avoid a duplicate heading - its icon+border alone still groups it
-    # visually like every other main-area section.
-    if settings.EXPORT_SECTION_PLACEMENT == "main" and st.session_state.processed_modules:
-        with card("export-section"):
-            st.markdown(f"#### {t('app.step_progress.export')}")
-            render_export_section(selected_modules)
 
 # ==========================================
 # ENTRY POINT

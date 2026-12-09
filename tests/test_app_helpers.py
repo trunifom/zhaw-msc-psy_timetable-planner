@@ -528,27 +528,24 @@ def test_semester_timeline_headline_none_without_dated_rows():
 # needed here at all.
 
 def test_guided_flow_step_statuses_before_any_upload():
-    statuses = [status for _label, status in app._guided_flow_step_statuses(False, False, False)]
+    statuses = [status for _label, status in app._guided_flow_step_statuses(False, False)]
     assert statuses == ["current", "upcoming", "upcoming", "upcoming"]
 
 
 def test_guided_flow_step_statuses_after_upload_before_selection():
-    statuses = [status for _label, status in app._guided_flow_step_statuses(True, False, False)]
+    statuses = [status for _label, status in app._guided_flow_step_statuses(True, False)]
     assert statuses == ["done", "current", "upcoming", "upcoming"]
 
 
-def test_guided_flow_step_statuses_after_selection_before_finalizing():
-    statuses = [status for _label, status in app._guided_flow_step_statuses(True, True, False)]
-    assert statuses == ["done", "done", "current", "upcoming"]
-
-
-def test_guided_flow_step_statuses_after_finalizing():
-    statuses = [status for _label, status in app._guided_flow_step_statuses(True, True, True)]
-    assert statuses == ["done", "done", "done", "current"]
+def test_guided_flow_step_statuses_after_selection_review_and_export_are_both_open():
+    # Export is not locked behind a confirmation any more: with a selection,
+    # "Plan prüfen" and "Exportieren" are both available at once.
+    statuses = [status for _label, status in app._guided_flow_step_statuses(True, True)]
+    assert statuses == ["done", "done", "current", "current"]
 
 
 def test_guided_flow_step_statuses_labels_are_translated_and_ordered():
-    labels = [label for label, _status in app._guided_flow_step_statuses(True, True, True)]
+    labels = [label for label, _status in app._guided_flow_step_statuses(True, True)]
     assert labels == [
         app.t("app.step_progress.upload"),
         app.t("app.step_progress.select"),
@@ -655,14 +652,21 @@ def test_semester_week_groups_label_contains_iso_week_and_date_range():
 def test_main_tab_specs_includes_raw_tab_by_default(monkeypatch):
     monkeypatch.setattr(app.settings, "SHOW_RAW_DATA_TAB", True)
     keys = [key for key, _label in app._main_tab_specs()]
-    assert keys == ["guided", "dashboard", "timetable", "conflicts", "raw"]
+    assert keys == ["guided", "dashboard", "timetable", "conflicts", "export", "raw"]
 
 
 def test_main_tab_specs_drops_raw_tab_when_disabled(monkeypatch):
     monkeypatch.setattr(app.settings, "SHOW_RAW_DATA_TAB", False)
     keys = [key for key, _label in app._main_tab_specs()]
-    assert keys == ["guided", "dashboard", "timetable", "conflicts"]
+    assert keys == ["guided", "dashboard", "timetable", "conflicts", "export"]
     assert "raw" not in keys
+
+
+def test_main_tab_specs_has_no_export_tab_when_export_lives_in_the_sidebar(monkeypatch):
+    monkeypatch.setattr(app.settings, "SHOW_RAW_DATA_TAB", False)
+    monkeypatch.setattr(app.settings, "EXPORT_SECTION_PLACEMENT", "sidebar")
+    keys = [key for key, _label in app._main_tab_specs()]
+    assert "export" not in keys
 
 
 # --- _resolve_default_theme: settings.DEFAULT_THEME ("auto"/"light"/"dark") --

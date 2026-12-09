@@ -124,10 +124,10 @@ def find_time_conflicts(modules: Iterable[ZHAWModule]) -> list[tuple[ZHAWModule,
     """
     module_list = list(modules or [])
     conflicts: list[tuple[ZHAWModule, ZHAWModule]] = []
-    # Tracks (sorted) signature pairs already reported, so that if the same
+    # Tracks signature pairs already reported, so that if the same
     # logical clash is reachable via more than one (i, j) index combination
     # it still only ends up once in the result.
-    seen_pairs: set[tuple[tuple, tuple]] = set()
+    seen_pairs: set[frozenset] = set()
 
     for i, left in enumerate(module_list):
         left_start = _to_minutes(left.startzeit)
@@ -155,7 +155,11 @@ def find_time_conflicts(modules: Iterable[ZHAWModule]) -> list[tuple[ZHAWModule,
             # ending exactly when another starts (e.g. 10:00-12:00 and
             # 12:00-14:00) is correctly NOT flagged as a conflict.
             if left_start < right_end and right_start < left_end:
-                pair_key = tuple(sorted((left_signature, right_signature)))
+                # frozenset instead of sorted(): signatures start with the
+                # date, which is None for undated rows - comparing None with
+                # a date raised a TypeError when a dated and an undated row
+                # (matched by weekday) overlapped.
+                pair_key = frozenset((left_signature, right_signature))
                 if pair_key in seen_pairs:
                     continue
                 seen_pairs.add(pair_key)
