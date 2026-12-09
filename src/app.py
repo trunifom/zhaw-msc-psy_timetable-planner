@@ -307,6 +307,7 @@ THEME_TOKENS: dict[str, dict[str, str]] = {
         "text-muted": "#9aa3b8",
         "accent": "#9ADCF6",
         "accent-text": "#ffffff",
+        "button-primary-text": "#0b0d12",  # dark text: white on the light accent would be unreadable
         "success": "#22c55e",
         "success-bg": "rgba(34,197,94,0.14)",
         "warning": "#eab308",
@@ -327,6 +328,7 @@ THEME_TOKENS: dict[str, dict[str, str]] = {
         "text-muted": "#5b6472",
         "accent": "#0064A6",
         "accent-text": "#ffffff",
+        "button-primary-text": "#ffffff",
         "success": "#15803d",
         "success-bg": "rgba(21,128,61,0.10)",
         "warning": "#a15c07",
@@ -535,6 +537,29 @@ def _inject_design_system_css() -> None:
             background: var(--zp-surface-hover) !important;
             border-color: var(--zp-accent) !important;
             color: var(--zp-accent) !important;
+        }}
+
+        /* Primary buttons (type="primary": the one main action of a section,
+           e.g. the calendar download and "Weiter zum Export") must stand out
+           from the secondary ones above. The selector is more specific than
+           the generic button rule so it wins regardless of order. */
+        .stButton button[data-testid="stBaseButton-primary"],
+        .stDownloadButton button[data-testid="stBaseButton-primary"] {{
+            background: var(--zp-accent) !important;
+            border-color: var(--zp-accent) !important;
+            color: var(--zp-button-primary-text) !important;
+            font-weight: 600;
+        }}
+        .stButton button[data-testid="stBaseButton-primary"]:hover,
+        .stDownloadButton button[data-testid="stBaseButton-primary"]:hover {{
+            background: var(--zp-accent) !important;
+            filter: brightness(1.1);
+            color: var(--zp-button-primary-text) !important;
+        }}
+        /* the label sits in a nested <p> that has its own (page text) colour */
+        .stButton button[data-testid="stBaseButton-primary"] p,
+        .stDownloadButton button[data-testid="stBaseButton-primary"] p {{
+            color: var(--zp-button-primary-text) !important;
         }}
 
         /* --- Expanders (st.expander) - never themed before this app had one
@@ -1663,9 +1688,11 @@ def render_export_section(modules: List) -> None:
         if not needs_attention:
             st.success(t("export.all_ready"))
 
-        # 2. Downloads - calendar first: it is what most students want.
-        st.markdown(f"**{t('export.downloads_heading')}**")
+        # 2. Downloads, one section per PURPOSE (what the student wants to do),
+        # the file format only in brackets: the calendar first - it is what
+        # most students want - then the table, then the printable summary.
         stem = _export_file_stem(semester_start)
+        st.markdown(f"**{t('export.section_calendar')}**")
         if ics_bytes is not None:
             st.download_button(
                 label=t("export.download_ics"),
@@ -1680,6 +1707,8 @@ def render_export_section(modules: List) -> None:
             _render_calendar_howto()
         else:
             st.error(t("export.error_format", format="ICS"))
+
+        st.markdown(f"**{t('export.section_table')}**")
         if excel_bytes is not None:
             st.download_button(
                 label=t("export.download_excel"),
@@ -1692,18 +1721,21 @@ def render_export_section(modules: List) -> None:
             st.caption(t("export.downloads_note_excel"))
         else:
             st.error(t("export.error_format", format="Excel"))
-        if pdf_bytes is not None:
-            st.download_button(
-                label=t("export.download_pdf"),
-                data=pdf_bytes,
-                file_name=f"{stem}.pdf",
-                mime="application/pdf",
-                help=t("export.download_pdf_help"),
-                key="download_pdf",
-            )
-            st.caption(t("export.downloads_note_pdf"))
-        elif settings.SHOW_PLAN_DOCUMENT_EXPORT:
-            st.error(t("export.error_format", format="PDF"))
+
+        if settings.SHOW_PLAN_DOCUMENT_EXPORT:
+            st.markdown(f"**{t('export.section_summary')}**")
+            if pdf_bytes is not None:
+                st.download_button(
+                    label=t("export.download_pdf"),
+                    data=pdf_bytes,
+                    file_name=f"{stem}.pdf",
+                    mime="application/pdf",
+                    help=t("export.download_pdf_help"),
+                    key="download_pdf",
+                )
+                st.caption(t("export.downloads_note_pdf"))
+            else:
+                st.error(t("export.error_format", format="PDF"))
         if st.session_state.get("ui_language", "de") != "de":
             st.caption(t("export.language_note"))
 
@@ -5433,6 +5465,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
         _render_semester_preview_grid(all_modules, selected_modules)
         _render_inline_conflict_card(selected_modules)
 
+    _render_export_bridge(selected_modules)
     return selected_modules
 
 
@@ -6438,6 +6471,33 @@ def _render_step_progress_indicator(slot: Any, has_file: bool, has_selection: bo
     slot.markdown(" &nbsp;→&nbsp; ".join(pieces), unsafe_allow_html=True)
 
 
+def _keep_main_tab() -> None:
+    """
+    on_change callback of the main tab strip. Its only job is to exist: with a
+    callback Streamlit tracks the active tab in st.session_state["main_tabs"],
+    which is what lets _go_to_export_tab() switch tabs from a button. All tab
+    contents are still computed on every run.
+    """
+
+
+def _go_to_export_tab() -> None:
+    """Button callback: open the Export tab (runs before the next rerun builds the tab strip)."""
+    st.session_state["main_tabs"] = t("app.tab.export")
+
+
+def _render_export_bridge(selected_modules: List[Any]) -> None:
+    """
+    End of the guided planning: a clear way on to the export. The export tab
+    is the payoff of the whole flow but sits in the tab strip, where it is
+    easily overlooked - so once something is selected a button leads there.
+    Not shown when the export lives in the sidebar instead of its own tab.
+    """
+    if not selected_modules or settings.EXPORT_SECTION_PLACEMENT != "main":
+        return
+    st.caption(t("guided.next_to_export_hint"))
+    st.button(t("guided.next_to_export"), key="goto_export", type="primary", on_click=_go_to_export_tab)
+
+
 def _main_tab_specs() -> list[tuple[str, str]]:
     """
     (key, translated label) pairs for every currently-visible top-level tab,
@@ -6564,7 +6624,7 @@ def main() -> None:
     # "Rohdaten" entirely (see _main_tab_specs()) - so tabs are looked up by
     # key from a dict rather than unpacked positionally into named variables.
     tab_specs = _main_tab_specs()
-    tabs = st.tabs([label for _, label in tab_specs], key="main_tabs")
+    tabs = st.tabs([label for _, label in tab_specs], key="main_tabs", on_change=_keep_main_tab)
     tabs_by_key = dict(zip((key for key, _ in tab_specs), tabs))
 
     with tabs_by_key["guided"]:

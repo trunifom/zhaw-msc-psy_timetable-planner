@@ -12,7 +12,7 @@ import app
 from course_logic import semester_label
 from i18n import TEXTS, get_text
 
-from .test_export_tab_and_big_modules import big_module, run_app, small_module, texts
+from .test_export_tab_and_big_modules import big_module, download_labels, run_app, small_module, texts
 
 
 def success_texts(at):
@@ -117,3 +117,112 @@ def test_no_ascii_transliteration_or_excel_wording_in_user_texts():
             if key.startswith(("export.", "upload.dates")):
                 for bad in ("Excelliste", "Zeitslot", "Slot offen", "Pruefung", "Gewaehr"):
                     assert bad not in text, (key, bad)
+
+
+# ---------------------------------------------------------------- sections by purpose, PDF, bridge
+
+# Snippets run inside the AppTest script (see run_app(extra=...)). They patch
+# the shared `app` module, so each test restores the original in `finally`.
+RECORD_PDF = """
+import builtins
+_original_pdf = app.generate_plan_pdf
+def _recording(*a, **k):
+    data = _original_pdf(*a, **k)
+    builtins._captured_pdf = data
+    return data
+app.generate_plan_pdf = _recording
+"""
+BREAK_PDF = """
+def _boom(*a, **k):
+    raise RuntimeError("pdf exploded")
+app.generate_plan_pdf = _boom
+"""
+BREAK_ICS = """
+def _boom(*a, **k):
+    raise ValueError("ics exploded")
+app.generate_ics_download = _boom
+"""
+
+
+def bold_texts(at):
+    return [str(m.value) for m in at.markdown if str(m.value).startswith("**")]
+
+
+def test_downloads_are_grouped_by_purpose_in_this_order():
+    at = run_app(small_module(), ["SM1"])
+    headings = [h.strip("*") for h in bold_texts(at)]
+    wanted = [app.t("export.section_calendar"), app.t("export.section_table"), app.t("export.section_summary")]
+    positions = [headings.index(h) for h in wanted]
+    assert positions == sorted(positions)
+    assert download_labels(at) == [
+        app.t("export.download_ics"),
+        app.t("export.download_excel"),
+        app.t("export.download_pdf"),
+    ]
+
+
+def test_summary_section_disappears_with_the_pdf_switch_off():
+    at = run_app(small_module(), ["SM1"], extra="app.settings.SHOW_PLAN_DOCUMENT_EXPORT = False")
+    assert app.t("export.section_summary") not in [h.strip("*") for h in bold_texts(at)]
+
+
+def test_the_offered_pdf_is_a_valid_document_with_the_chosen_courses():
+    import builtins
+
+    from .test_pdf_writer import page_texts, parse_pdf
+
+    original = app.generate_plan_pdf
+    try:
+        at = run_app(small_module(), ["SM1"], extra=RECORD_PDF)
+        assert not at.exception
+        data = builtins._captured_pdf
+    finally:
+        app.generate_plan_pdf = original
+        if hasattr(builtins, "_captured_pdf"):
+            del builtins._captured_pdf
+    pages = parse_pdf(data)["pages"]
+    text = " ".join(" ".join(page_texts(page)) for page in pages)
+    assert "SM1-1" in text and "SM1-2" in text
+
+
+def test_a_failing_pdf_build_only_loses_the_pdf():
+    original = app.generate_plan_pdf
+    try:
+        at = run_app(small_module(), ["SM1"], extra=BREAK_PDF)
+    finally:
+        app.generate_plan_pdf = original
+    assert not at.exception
+    labels = download_labels(at)
+    assert app.t("export.download_ics") in labels and app.t("export.download_excel") in labels
+    assert app.t("export.download_pdf") not in labels
+    assert app.t("export.error_format", format="PDF") in [str(e.value) for e in at.error]
+    assert not any("pdf exploded" in str(e.value) for e in at.error)  # no technical message for students
+
+
+def test_a_failing_calendar_build_keeps_excel_and_pdf():
+    original = app.generate_ics_download
+    try:
+        at = run_app(small_module(), ["SM1"], extra=BREAK_ICS)
+    finally:
+        app.generate_ics_download = original
+    assert not at.exception
+    labels = download_labels(at)
+    assert app.t("export.download_ics") not in labels
+    assert app.t("export.download_excel") in labels and app.t("export.download_pdf") in labels
+    assert app.t("export.error_format", format="ICS") in [str(e.value) for e in at.error]
+
+
+def test_bridge_button_leads_from_the_planning_to_the_export_tab():
+    at = run_app(small_module(), ["SM1"])
+    assert app.t("guided.next_to_export_hint") in [str(c.value) for c in at.caption]
+    at.button(key="goto_export").click()
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state["main_tabs"] == app.t("app.tab.export")
+
+
+def test_no_bridge_without_selection_or_with_sidebar_export():
+    at = run_app(small_module(), [])
+    assert "goto_export" not in [b.key for b in at.button]
+    at = run_app(small_module(), ["SM1"], extra='app.settings.EXPORT_SECTION_PLACEMENT = "sidebar"')
+    assert "goto_export" not in [b.key for b in at.button]

@@ -876,7 +876,7 @@ def generate_plan_pdf(
     doc = pdf.PdfDocument(
         title=title,
         author="ZHAW Stundenplan-Planer",
-        subject="Planübersicht",
+        subject="Zusammenfassung",
         created=created,
         compress=compress,
     )
@@ -887,7 +887,7 @@ def generate_plan_pdf(
     page.text(flow.MARGIN_X, flow.y + 18, _pdf_safe(title), pdf.FONT_BOLD, 20, NIGHT)
     flow.y += 28
     period = format_period(summary.first_date, summary.last_date)
-    sub = "Planübersicht" + (f"  ·  Semesterzeitraum {period}" if period else "")
+    sub = "Zusammenfassung" + (f"  ·  Semesterzeitraum {period}" if period else "")
     page.text(flow.MARGIN_X, flow.y + 9, _pdf_safe(sub), pdf.FONT_REGULAR, 10, MUTED)
     flow.y += 14
     page.text(

@@ -38,6 +38,15 @@ CHOICE_WIDGETS: dict[str, tuple[str, ...]] = {
     "filter_weekdays": _WEEKDAYS,  # a list of labels
     "dash_semester_view": ("chart.view_mode_heatmap", "chart.view_mode_list"),
     "timetable_week": ("timetable.week_all",),
+    # the active main tab (stored as its translated label since the tab strip is tracked)
+    "main_tabs": (
+        "app.tab.guided",
+        "app.tab.dashboard",
+        "app.tab.timetable",
+        "app.tab.conflicts",
+        "app.tab.export",
+        "app.tab.raw",
+    ),
 }
 
 # a dict whose VALUES are labels (weekday key -> half-day label)

@@ -403,5 +403,5 @@ def test_export_tab_keeps_the_other_downloads_when_one_format_fails(monkeypatch)
     monkeypatch.setattr(app, "_render_calendar_howto", lambda: None)
     monkeypatch.setattr(app.st, "spinner", lambda *a, **k: __import__("contextlib").nullcontext())
     app.render_export_section(semester(2027))
-    assert shown["download"] == ["download_ics"]
+    assert shown["download"] == ["download_ics", "download_pdf"]  # Excel failed, the other two stay
     assert shown["error"] == [app.t("export.error_format", format="Excel")]

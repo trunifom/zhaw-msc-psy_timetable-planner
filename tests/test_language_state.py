@@ -58,6 +58,15 @@ def test_single_and_list_choices_are_translated(old, new):
     assert state["unrelated"] == "Ja"
 
 
+@pytest.mark.parametrize(("old", "new"), [("de", "en"), ("en", "fr"), ("fr", "de")])
+def test_the_active_main_tab_follows_the_language(old, new):
+    # The tab strip is tracked (the export button switches tabs), so the active
+    # tab is stored as its translated label and must be translated with it.
+    state = {"main_tabs": get_text(old, "app.tab.export")}
+    ls.translate_choice_state(state, old, new)
+    assert state["main_tabs"] == get_text(new, "app.tab.export")
+
+
 def test_round_trip_restores_the_original_state():
     state = {"q_blocked_days": "Ja", "filter_sort_mode": get_text("de", "guided.sort.name")}
     original = dict(state)
@@ -114,3 +123,20 @@ def test_absence_period_stays_on_after_switching_the_language_in_the_app():
     at.run()
     assert not at.exception, at.exception
     assert at.radio(key="q_absence_period").value == get_text("fr", "guided.yes")
+
+
+def test_export_tab_stays_open_after_switching_the_language_in_the_app():
+    mods = [mk(i) for i in range(3)]
+    at = AppTest.from_string(SCRIPT, default_timeout=120)
+    at.session_state["processed_modules_main"] = mods
+    at.session_state["processed_modules"] = mods
+    at.session_state["selected_module_keys"] = ["K1"]
+    at.run()
+    at.button(key="goto_export").click().run()
+    assert at.session_state["main_tabs"] == get_text("de", "app.tab.export")
+
+    for lang in ("en", "fr", "de"):
+        at.session_state["ui_language"] = lang
+        at.run()
+        assert not at.exception, at.exception
+        assert at.session_state["main_tabs"] == get_text(lang, "app.tab.export")

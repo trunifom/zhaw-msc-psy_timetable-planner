@@ -192,16 +192,16 @@ shown:
   the actual goal of the whole tool.
 """
 
-SHOW_PLAN_DOCUMENT_EXPORT: bool = False
+SHOW_PLAN_DOCUMENT_EXPORT: bool = True
 """
-Whether the Export tab offers the printable PDF "Planübersicht" (chosen
+Whether the Export tab offers the PDF summary ("Zusammenfassung": chosen
 modules and courses, exam dates, typical week, clashes, all dates by
 calendar week; see src/plan_document.py) as a third download next to the
 calendar file and the Excel sheet.
 
-Default `False`: the document is fully implemented and unit-tested but
-deliberately NOT shown yet - set to `True` to switch it on, nothing else
-has to change.
+Default `True` (switched on 2026-12). `False` hides the section again - a
+kill switch should the PDF ever cause trouble in production; nothing else
+has to change. A failing PDF build never affects the other downloads.
 """
 
 # ==========================================

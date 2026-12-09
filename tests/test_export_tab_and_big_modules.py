@@ -6,8 +6,8 @@ fixes of 2026-12:
    courses start UNCHECKED, so a freshly ticked module no longer floods the
    preview and the conflict list with clashes between courses nobody attends.
 2. The Export tab: always reachable, no confirmation checkbox, recap of the
-   selection, calendar + Excel downloads, the PDF plan document only behind
-   settings.SHOW_PLAN_DOCUMENT_EXPORT (off by default).
+   selection, calendar + Excel + PDF summary downloads (the PDF can be
+   switched off with settings.SHOW_PLAN_DOCUMENT_EXPORT).
 
 The AppTest scripts replace the file uploader (AppTest cannot upload files)
 and inject already-parsed modules into session_state instead.
@@ -230,15 +230,17 @@ def test_export_is_available_immediately_without_a_confirmation_checkbox():
     assert app.t("export.download_excel") in labels
 
 
-def test_plan_pdf_is_not_offered_by_default():
+def test_plan_pdf_is_offered_by_default():
+    assert app.settings.SHOW_PLAN_DOCUMENT_EXPORT is True
     at = run_app(small_module(), ["SM1"])
-    assert app.t("export.download_pdf") not in download_labels(at)
-    assert app.settings.SHOW_PLAN_DOCUMENT_EXPORT is False
-
-
-def test_plan_pdf_is_offered_when_the_setting_is_on():
-    at = run_app(small_module(), ["SM1"], extra="app.settings.SHOW_PLAN_DOCUMENT_EXPORT = True")
     assert app.t("export.download_pdf") in download_labels(at)
+
+
+def test_plan_pdf_can_be_switched_off():
+    at = run_app(small_module(), ["SM1"], extra="app.settings.SHOW_PLAN_DOCUMENT_EXPORT = False")
+    labels = download_labels(at)
+    assert app.t("export.download_pdf") not in labels
+    assert app.t("export.download_ics") in labels and app.t("export.download_excel") in labels
 
 
 def test_export_tab_shows_the_recap_of_the_selection():

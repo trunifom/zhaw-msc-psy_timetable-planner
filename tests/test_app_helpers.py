@@ -1480,3 +1480,20 @@ def test_conflict_with_open_exam_slot_is_only_tentative():
     certain = app._conflict_pair_sentences([(exam1, lesson)], [exam1, lesson])
     assert certain[0]["tentative"] is False
     assert "Könnte sich erübrigen" not in app._conflict_pair_line(certain[0])
+
+
+# --- primary button colours (2026-12): readable in both themes ------------
+
+
+def _luminance(hex_color: str) -> float:
+    channels = [int(hex_color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_primary_button_text_is_readable_on_the_accent_colour(theme):
+    tokens = app.THEME_TOKENS[theme]
+    a, b = _luminance(tokens["accent"]), _luminance(tokens["button-primary-text"])
+    ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    assert ratio >= 4.5, f"{theme}: contrast {ratio:.1f}:1 is below WCAG AA"
