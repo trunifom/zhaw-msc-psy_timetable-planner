@@ -2589,7 +2589,8 @@ def _group_conflict_overview(selected_modules: List[Any], all_modules: List[Any]
                 {
                     c("course"): course_label,
                     c("group"): variant_name.title(),
-                    c("group_selected"): "✓" if any(id(m) in selected_ids for m in group_rows) else "–",
+                    # Only the group's own sessions: the common ones belong to every group.
+                    c("group_selected"): "✓" if any(id(m) in selected_ids for m in variants[variant_name]) else "–",
                     c("group_sessions"): len(group_rows),
                     c("group_conflicts"): conflict_sessions,
                     c("group_collides_with"): collides_with or "-",

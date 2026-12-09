@@ -1095,6 +1095,16 @@ def test_group_overview_counts_common_sessions_in_every_group_and_hides_standard
     assert set(overview[app.c("status")]) == {app.t("conflicts.groups_status_conflict")}
 
 
+def test_group_overview_selected_column_ignores_sessions_common_to_all_groups():
+    ga, gb, akp = _group_scenario()
+    # a session without group suffix belongs to every group; it must not make the unticked group look chosen
+    common = make_module(modulname="Vertiefung Digitalisierung", modul_nr="DIG1", kurs_nr="DIG1-2", datum=date(2026, 10, 12))
+    overview = app._group_conflict_overview([gb, common, akp], [ga, gb, common, akp])  # Gruppe A unticked
+    by_group = {row[app.c("group")]: row for _, row in overview.iterrows()}
+    assert by_group["Gruppe A"][app.c("group_selected")] == "–"
+    assert by_group["Gruppe B"][app.c("group_selected")] == "✓"
+
+
 def test_undecided_group_courses_flags_only_courses_with_all_groups_selected():
     ga, gb, akp = _group_scenario()
     everything = [ga, gb, akp]
