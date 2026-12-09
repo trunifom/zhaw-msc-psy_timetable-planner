@@ -27,7 +27,7 @@ def card(key: str, title: str = "", subtitle: str = ""):
     """
     Design-system building block: a bordered "card" section with an
     optional title+subtitle header, styled by the CSS rules in
-    _inject_design_system_css() above (Gestalt "common region" grouping -
+    _inject_design_system_css() in ui_theme.py (Gestalt "common region" grouping -
     see that function's docstring). Use as:
 
         with card("dashboard-metrics", t("dashboard.section.metrics")):

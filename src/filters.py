@@ -105,7 +105,7 @@ def _active_filter_count() -> int:
     the very start (the frontend updates it before the script even starts
     running) - the same established pattern this file already uses for the
     sidebar's theme/language toggles (see those comments near the top of
-    this file for the original, more detailed explanation of why this is
+    app.py for the original, more detailed explanation of why this is
     safe and not one rerun behind).
     """
     count = sum(1 for key in _MULTI_VALUE_FILTER_KEYS if st.session_state.get(key))
@@ -281,7 +281,7 @@ def _hidden_selected_count(all_modules: List[Any], filtered: List[Any], selectio
     selection, but not part of `filtered` (the table as narrowed by this
     run's filters). Purely a transparency hint for the student (see the
     caption this feeds in render_guided_planning()): the selection-
-    persistence fix elsewhere in this file already guarantees these hidden
+    persistence fix in render_guided_planning() already guarantees these hidden
     selections are NOT lost, but without this hint a student narrowing a
     filter would have no on-screen sign that some selections simply
     scrolled out of view rather than disappearing - which is exactly the

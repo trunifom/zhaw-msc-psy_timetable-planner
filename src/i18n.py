@@ -5,7 +5,7 @@ Full conventions (naming, placeholders, how to add a language, the
 consistency checklist) are documented in docs/i18n-README.md - this
 docstring only covers the two lookup helpers below.
 
-Usage from src/app.py:
+Usage (via ui_text.py, which every UI module imports):
     t(key, **kwargs)  -> get_text(current_language, key, **kwargs)   (plain UI text)
     c(key)            -> t(f"col.{key}")                             (dataframe column labels)
 
@@ -17,18 +17,13 @@ blocks, or `get_text` will silently fall back to the German string (or the
 raw key itself) for that entry in the other languages - see below.
 """
 
-import logging
 from typing import Dict
 
-# Same self-contained per-module logging pattern used throughout src/ (see
-# app.py's "0. LOGGING" section) - only ever visible in the terminal
+from logging_setup import get_logger
+
+# Module-owned logger (see logging_setup.py) - only ever visible in the terminal
 # running `streamlit run`, never in the app's UI itself.
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-if not logger.handlers:
-    _handler = logging.StreamHandler()
-    _handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
-    logger.addHandler(_handler)
+logger = get_logger(__name__)
 
 TEXTS: Dict[str, Dict[str, str]] = {
     "de": {

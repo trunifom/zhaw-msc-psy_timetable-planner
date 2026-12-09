@@ -83,7 +83,7 @@ def render_raw_data() -> None:
             with card("raw-selected", t("raw.selected").strip("*")):
                 sel_df = pd.DataFrame([_module_to_ui_row(m) for m in st.session_state.selected_modules])
                 # column_config here matches the convention used for every
-                # other module-derived table in this file (Dashboard/
+                # other module-derived table in the tab modules (Dashboard/
                 # Wochenplan/Konfliktanalyse all format their date/time/
                 # number columns) - this used to be the one exception,
                 # showing a plain ISO date string and unformatted numbers

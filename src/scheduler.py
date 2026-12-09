@@ -235,10 +235,10 @@ def find_critical_first_session_conflicts(
             selection) - passed through to find_time_conflicts() as-is.
         family_key: groups `modules` into "one course component" for the
             purpose of counting "1st/2nd session" - the caller supplies
-            this (src/app.py's `_module_course_family_key`, which prefers
+            this (course_logic's `_module_course_family_key`, which prefers
             Kurs-Nr and falls back to a parsed base title) rather than
             this module reimplementing that grouping/variant-parsing
-            logic, keeping scheduler.py decoupled from app.py's course-
+            logic, keeping scheduler.py decoupled from the UI's course-
             title parsing rules.
         protected_sessions: how many of a family's earliest dated,
             non-exam sessions count as "critical" (default 2, matching

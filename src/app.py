@@ -1,25 +1,35 @@
 """
-ZHAW MSc Psychology - Timetable Planner (Presentation Layer)
+ZHAW MSc Psychology - Timetable Planner (entry point)
 Author: HealthData CodeArchitect
-Description: Advanced Streamlit GUI focusing on state-of-the-art UI/UX,
-robust error handling, and separation of concerns.
+Description: Streamlit GUI focusing on UX, robust error handling and
+separation of concerns.
 
 Architecture / role of this file:
-    This module is the presentation layer only. It owns all Streamlit widgets,
-    page layout, session-state handling and chart/table rendering, but it does
-    NOT own business rules such as CSV/Excel parsing, data validation, or
-    time-conflict detection - those live in the sibling modules it imports:
+    This is the thin entry point of the presentation layer. It owns what must
+    run once per script execution - page configuration, the theme/language
+    bootstrap, the CSS injection, the sidebar, the header and main()'s tab
+    layout - and delegates everything else to the modules below, which hold
+    the Streamlit widgets and the (UI-specific) display logic. Business rules
+    (parsing, validation, conflict detection) live in the backend modules.
+
+    Backend (no Streamlit):
       - models.py       domain model (ZHAWModule) and its validation rules
       - data_loader.py  turns an uploaded dataframe into validated ZHAWModule objects
-      - scheduler.py    provides find_time_conflicts() (pairwise overlap detection)
-      - export.py       builds the Excel/ICS export payloads
-      - plan_document.py / pdf_writer.py   the PDF summary (layout / file writer)
-      - ui_theme.py     design tokens, chart palettes and the CSS
-      - i18n.py         translation lookup used via the t()/c() helpers below
-    Some analysis helpers below (e.g. the "_calculate_*"/"_absence_*" family)
-    re-implement small pieces of overlap logic locally for UI-specific summaries
-    (tables/charts); see the comments near those functions for how they relate
-    to scheduler.find_time_conflicts().
+      - scheduler.py    find_time_conflicts() (pairwise overlap detection)
+      - course_logic.py title parsing, grouping into courses/modules, week figures
+      - export.py       Excel/ICS payloads;  plan_document.py / pdf_writer.py  the PDF summary
+
+    UI building blocks (low to high):
+      - ui_text.py (t()/c()), i18n.py, ui_theme.py (tokens, palettes, CSS),
+        ui_components.py (card, badge, feedback widget), table_styles.py,
+        ui_labels.py, group_logic.py, filters.py, selection_widgets.py,
+        absence.py, charts.py, conflict_summary.py, app_state.py
+    Sections / tabs:
+      - upload_section.py, guided_planning.py (+ guided_review.py),
+        tab_dashboard.py, tab_timetable.py, tab_conflicts.py,
+        export_tab.py, tab_raw_data.py
+    No module imports a module that sits above it (tests/test_module_layers.py
+    checks this), so each one can be imported and tested on its own.
 
 How to run:
     This file uses flat, non-package imports (`from data_loader import ...`,

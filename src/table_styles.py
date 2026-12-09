@@ -22,7 +22,7 @@ from ui_text import c, t
 # attribute too (which is what df.style.apply(...) below produces), so
 # these tints automatically follow the active light/dark theme instead of
 # being pinned to whichever theme they were originally tuned against - the
-# same "success"/"warning"/"danger"/"info" vocabulary as badge() below,
+# same "success"/"warning"/"danger"/"info" vocabulary as badge() in ui_components.py,
 # just for whole table rows instead of a single inline pill.
 _ROW_TONE_COLORS = {
     "success": "var(--zp-success-bg)",

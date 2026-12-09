@@ -120,13 +120,12 @@ def init_session_state() -> None:
         unmatched) the moment the student switched to "course" mode, and
         vice versa.
       - ui_language: current UI language code ("de"/"en"/"fr"), read by
-        t()/c() below to resolve translations.
+        t()/c() (ui_text.py) to resolve translations.
       - ui_theme: current UI color theme ("dark"/"light"), read by
-        _inject_design_system_css() (see "1. PAGE CONFIGURATION & DESIGN
-        SYSTEM" above) to pick the active THEME_TOKENS palette. Bootstrapped
-        even earlier than this function runs (see the note above
-        THEME_TOKENS) since the CSS needs it before init_session_state()
-        is first called; re-declared here too so this function stays the
+        _inject_design_system_css() (ui_theme.py) to pick the active
+        THEME_TOKENS palette. Bootstrapped even earlier than this function
+        runs (see app.py's page-setup block) since the CSS needs it before
+        init_session_state() is first called; re-declared here too so this function stays the
         single documented list of every session-state key the app uses.
     """
     if 'raw_data' not in st.session_state:

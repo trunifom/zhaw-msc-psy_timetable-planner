@@ -6,8 +6,8 @@ together: splitting a title into course + group variant, grouping rows into
 modules and courses, exam detection, per-week figures, overlap marking and
 weekday lanes for the timetable charts. Nothing in here touches
 `st.session_state` or the UI language, so it can be tested without a running
-app. src/app.py imports these names (and tests still reach them as
-`app._name`).
+app. The ui modules import these names; tests call them as
+`course_logic._name`.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """
 Central, single-file feature-flag/settings module for the ZHAW timetable
-planner (src/app.py imports this as `import app_settings as settings` -
-every `settings.FOO` reference elsewhere in app.py stays unchanged either
+planner (src/app.py and the ui modules import this as `import app_settings as
+settings` - every `settings.FOO` reference stays unchanged either
 way; flat-import style, same convention as models.py/data_loader.py/
 scheduler.py/export.py/i18n.py).
 
@@ -56,7 +56,7 @@ SHOW_FEEDBACK_WIDGET: bool = False
 FEEDBACK_EMAIL: str = "trug@zhaw.ch"
 """
 Recipient for the floating feedback widget (mailto: link + QR code, see
-app.py's _render_feedback_widget()) - the only address feedback/bug reports
+ui_components._render_feedback_widget()) - the only address feedback/bug reports
 get sent to, no mail server involved. Not tied to the pilot-testing
 A/B-toggle purpose of the rest of this file (there is only ever one correct
 value), but kept here anyway so every piece of "which single constant do I

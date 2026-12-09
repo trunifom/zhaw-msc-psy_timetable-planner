@@ -20,21 +20,15 @@ apps auto-color events by course.
 import pandas as pd
 import io
 import re
-import logging
 from datetime import datetime, date, time, timedelta, timezone
 from typing import Iterable, Any
 
 from course_logic import _split_course_variant
+from logging_setup import get_logger
 
-# Same self-contained per-module logging pattern as data_loader.py/app.py -
-# see app.py's "0. LOGGING" section for why (Streamlit never surfaces this
-# in the UI; it only ever reaches the terminal running `streamlit run`).
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-if not logger.handlers:
-    _handler = logging.StreamHandler()
-    _handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
-    logger.addHandler(_handler)
+# Module-owned logger (see logging_setup.py for why: Streamlit never surfaces
+# this in the UI; it only ever reaches the terminal running `streamlit run`).
+logger = get_logger(__name__)
 
 
 # Control characters (except line breaks, handled separately) can never appear

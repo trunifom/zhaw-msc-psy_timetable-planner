@@ -32,7 +32,6 @@ warn about it" rather than "reject the whole file".
 """
 
 import pandas as pd
-import logging
 import json
 import re
 from datetime import date, datetime
@@ -41,19 +40,15 @@ from typing import List, Dict, Any
 from pydantic import ValidationError
 
 # Assuming ZHAWModule is a Pydantic BaseModel defined in models.py
+from logging_setup import get_logger
 from models import ZHAWModule, Weekday
 
 # ==========================================
 # 1. LOGGING CONFIGURATION
 # ==========================================
-# Set up a module-specific logger for backend debugging without cluttering the UI
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-if not logger.handlers:
-    ch = logging.StreamHandler()
-    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-    ch.setFormatter(formatter)
-    logger.addHandler(ch)
+# A module-specific logger for backend debugging without cluttering the UI
+# (see logging_setup.py).
+logger = get_logger(__name__)
 
 # ==========================================
 # 2. CUSTOM EXCEPTIONS
@@ -444,7 +439,7 @@ def _try_reheader_from_rows(df: pd.DataFrame, max_scan_rows: int = 20) -> pd.Dat
     """
     Detect and promote a row to header when spreadsheet exports contain metadata lines.
 
-    Real ZHAW exports are read with `header=None` (see app.py's Excel
+    Real ZHAW exports are read with `header=None` (see upload_section.py's Excel
     branch) so this function always sees the *raw* grid, including things
     like a title banner ("Vorlesungsverzeichnis Master HS 2026 ...") and a
     yellow note row above the real column header. This function scans the
@@ -921,7 +916,7 @@ def load_schedule_from_dataframe(
             # over one bad field - retry once with datum forced to None.
             # The row still carries useful info (module name, time, room,
             # ...) and the app surfaces a "N rows without a date" warning
-            # to the user (see app.py's _warn_if_dates_missing) so this
+            # to the user (see upload_section.py's _warn_if_dates_missing) so this
             # degradation is visible rather than silent data loss.
             errors = ve.errors()
             locations = {err.get("loc", [None])[0] for err in errors if err.get("loc")}
