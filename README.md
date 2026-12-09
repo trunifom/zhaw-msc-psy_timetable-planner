@@ -53,7 +53,7 @@ Besonders unterstützt werden:
 	- **Pilot-Feedback-Runde 2026-12** (Upload im Hauptbereich, Auswahl-Zusammenfassung, Konflikt-Karte unter der Vorschau, einheitliche Modul-Bestandteile, Tagesansicht im Wochenplan, chronologischer Excel-Export, strukturierte Hilfetexte): siehe [docs/KONZEPT-pilot-feedback-ueberarbeitung.md](docs/KONZEPT-pilot-feedback-ueberarbeitung.md)
 	- konsistente Semantikfarben (Erfolg/Warnung/Kritisch/Info) über die ganze App, sowohl als Badges/Zeilenfärbung in Tabellen als auch in Charts
 	- Tabellen mit typisierten Spalten (`st.column_config`): formatierte Datum-/Zeit-/Zahlenspalten statt Rohstrings, Status-Spalten farbcodiert, Überlappungs-/Risikowerte als sequenzieller Rot-Verlauf (abhängigkeitsfrei implementiert, siehe Troubleshooting)
-	- **ZHAW Corporate Design**: Titel/Akzentfarbe (aktiver Tab, Steuerelemente) und die Standard-Diagrammpalette nutzen offizielle ZHAW-CI-Farben statt generischer Plotly-/UI-Töne, Schriftfamilie orientiert sich an der ZHAW-Hausschrift (Helvetica-Neue-Fallback-Stack, lizenzbedingt keine echte Einbindung möglich). Details und die Gründe hinter der konkreten Farbauswahl siehe die Kommentare über `THEME_TOKENS`/`CHART_PALETTES_LIGHT`/`CHART_PALETTES_DARK` in `src/app.py`
+	- **ZHAW Corporate Design**: Titel/Akzentfarbe (aktiver Tab, Steuerelemente) und die Standard-Diagrammpalette nutzen offizielle ZHAW-CI-Farben statt generischer Plotly-/UI-Töne, Schriftfamilie orientiert sich an der ZHAW-Hausschrift (Helvetica-Neue-Fallback-Stack, lizenzbedingt keine echte Einbindung möglich). Details und die Gründe hinter der konkreten Farbauswahl siehe die Kommentare über `THEME_TOKENS`/`CHART_PALETTES_LIGHT`/`CHART_PALETTES_DARK` in `src/ui_theme.py`
 	- Wochenplan-Tab als Tabelle statt Fliesstext (Datum/Zeit/Modul/Typ/Raum/Dozierende/Grund je Wochentag)
 - Darstellung (bewusst auf wenige, aussagekräftige Ansichten reduziert):
 	- **Wochenplan-Tab:** klassischer Stundenplan als Raster (Wochentage als Spalten, Uhrzeit von oben nach unten). Überlappende Termine stehen nebeneinander statt übereinander, Prüfungen sind schraffiert, gesperrte Halbtage aus den Abwesenheits-Regeln erscheinen als graue Flächen. Eine Wochenauswahl zeigt eine konkrete Kalenderwoche (Vorgabe: die dichteste) oder alle Wochen übereinander; das Kamera-Symbol des Plans speichert ihn als Bild zum Ausdrucken. Darüber eine "auf einen Blick"-Zeile (Termine, Stunden, dichtester Tag).
@@ -62,17 +62,20 @@ Besonders unterstützt werden:
 	- Entfernt gegenüber früheren Versionen: Überlappungs-Balken- und -Kreisdiagramme, Punktewolke und Tageslast-Diagramm, die pro-Diagramm-Einstellungen (Palette, Wochentagsfilter) und die Kennzahlen-Tabellen mit Überlappungsminuten. Grund: sie beantworteten keine Entscheidung, die Studierende treffen müssen.
 	- einheitlicher, theme-abhängiger Chart-Hintergrund und -Schriftfamilie (folgt Light/Dark), Standardpalette mit 12 unterscheidbaren Farben
 	- Legenden-/Farbgruppen-Beschriftungen in allen Diagrammen auf 28 Zeichen gekürzt (mit "…"); der volle Name bleibt per Hover-Tooltip sichtbar. Auf Diagrammen stehen kurze Modul-/Kurs-Nr-Kürzel (bei Gruppen mit Gruppenkürzel, z. B. "DIG1-2 A")
-	- **Typografie und Hilfe:** eine Schriftfamilie und eine feste Grössenskala für die ganze App (siehe CSS-Block "Typography scale" in `_inject_design_system_css()`); lange Erklärtexte stehen hinter einem "ℹ️ Hilfe"-Button (`_help_popover()`), darüber steht nur eine kurze Zeile.
-- Übersichtlichkeit für Einsteiger:innen: positiv formulierte Erfolgsmeldung bei konfliktfreier Auswahl ("🎉 Keine Zeitkonflikte..."), sichtbarer Hinweis wenn eine Grafik/Tabelle aus Platzgründen nur einen Ausschnitt zeigt (z. B. "Zeigt die 8 grössten von X Konflikten"), Dashboard zeigt bei Abwesenheitskonflikten nur den Status der aktuellen Auswahl und verweist für die volle Aufschlüsselung auf den Konfliktanalyse-Tab statt dieselbe Tabelle doppelt anzuzeigen
+	- **Typografie und Hilfe:** eine Schriftfamilie und eine feste Grössenskala für die ganze App (siehe CSS-Block "Typography scale" in `_inject_design_system_css()`, `src/ui_theme.py`); lange Erklärtexte stehen hinter einem "ℹ️ Hilfe"-Button (`_help_popover()`), darüber steht nur eine kurze Zeile.
+- Übersichtlichkeit für Einsteiger:innen: positiv formulierte Erfolgsmeldung bei konfliktfreier Auswahl ("Keine Zeitkonflikte in deiner Auswahl - alles passt zusammen!"), sichtbarer Hinweis wenn eine Grafik/Tabelle aus Platzgründen nur einen Ausschnitt zeigt (z. B. "Zeigt die 8 grössten von X Konflikten"), Dashboard zeigt bei Abwesenheitskonflikten nur den Status der aktuellen Auswahl und verweist für die volle Aufschlüsselung auf den Konfliktanalyse-Tab statt dieselbe Tabelle doppelt anzuzeigen
 - Export:
 	- XLSX
 	- PDF-Zusammenfassung (`src/plan_document.py` auf dem eigenen Mini-PDF-Writer `src/pdf_writer.py`, ohne zusätzliche Abhängigkeit; abschaltbar über `SHOW_PLAN_DOCUMENT_EXPORT`)
 	- ICS (alle aktuell ausgewählten Termine, chronologisch sortiert):
-		- Titel bleibt schlank, nur Prüfungen (⚠️), Termine ohne Datum (❓) und noch nicht gewählte Gruppen (Gruppe offen) werden markiert
+		- Titel bleibt schlank, nur Prüfungen (⚠), Termine ohne Datum (⚠) und noch nicht gewählte Gruppen (Gruppe offen) werden markiert
 		- Beschreibung mit Dozent:in, Modul-/Kurs-Nr, Modulart, ECTS, Anwesenheitspflicht; Umlaute bleiben erhalten, Sonderzeichen und Zeilenumbrüche aus der Kursliste können die Datei nicht verfälschen
 		- Ort (`LOCATION`) nur, wenn ein Raum bekannt ist
 		- Prüfungen: 2 Erinnerungen (1 Tag + 2 Std. vorher), reguläre Termine ohne zusätzliche Erinnerung (nutzt den Kalender-Standard)
-		- Kategorien pro Kursnummer für automatische Farbcodierung in Outlook/Apple Kalender
+		- Kategorien "ZHAW Unterricht" / "ZHAW Prüfung" plus Kursnummer: Outlook übernimmt keine Farben aus einer ICS-Datei, lässt aber pro Kategorie eine Farbe wählen (Rechtsklick → Kategorisieren); die Export-Anleitung erklärt das
+		- `COLOR` (RFC 7986) pro Kurs (Prüfungen rot) für Kalender-Apps, die es auswerten; andere ignorieren es folgenlos. Kalenderfarbe (ZHAW-Blau) und Kalendername tragen das Semester, z. B. "ZHAW Stundenplan FS27"
+		- Status "Vorläufig" für Unsicheres (Gruppe noch offen, Prüfung mit mehreren Zeitfenstern, kein Datum), sonst "Bestätigt"
+		- Hinweis: Outlook liest nur die erste Erinnerung eines Termins; bei Prüfungen steht deshalb "1 Tag vorher" zuerst
 		- Termine ohne erkennbares Datum werden als ganztägiger, nicht-blockierender Platzhalter markiert statt stillschweigend zu fehlen
 		- stabile UIDs (inkl. Gruppe): erneuter Export derselben Auswahl aktualisiert bestehende Kalendereinträge statt Duplikate zu erzeugen
 		- Termine mit noch offener Gruppe sind "Frei" (nicht blockierend), damit der Kalender keine Phantom-Belegung zeigt
@@ -81,7 +84,7 @@ Besonders unterstützt werden:
 
 ## Architektur
 
-- Präsentation: [src/app.py](src/app.py)
+- Präsentation: [src/app.py](src/app.py), Design-System/CSS: [src/ui_theme.py](src/ui_theme.py)
 - Import/Bereinigung: [src/data_loader.py](src/data_loader.py)
 - Domänenmodell: [src/models.py](src/models.py)
 - Konfliktlogik: [src/scheduler.py](src/scheduler.py)
@@ -225,7 +228,7 @@ pytest:
 pytest -q
 ```
 
-655 Tests über 20 Dateien (`tests/test_models.py`, `tests/test_scheduler.py`, `tests/test_export.py`, `tests/test_i18n.py`, `tests/test_data_loader.py`, `tests/test_zusatzmodule_fixtures.py`, `tests/test_zusatzmodule_allowlist.py`, `tests/test_deployment_config.py`, `tests/test_app_helpers.py`, `tests/test_upload_guard.py`, `tests/test_audit_hardening.py`, `tests/test_language_state.py`, `tests/test_export_tab_ux.py`, `tests/test_export_consistency.py`, `tests/test_guided_planning_flow.py`, `tests/test_static_checks.py`, `tests/test_plan_document.py` u. a.), inkl. Konsistenzcheck der de/en/fr-Übersetzungen (deckt auch die `feedback.*`-Keys des Feedback-Tabs ab), Fehlerpfaden (fehlende Pflichtspalten, komplett ungültige Daten), mehrerer Regressionstests für real gefundene Bugs (NaT-Datumsabsturz, ICS-Export liess Termine ohne Datum verschwinden, `requirements.txt`-numpy-Pin), der umfangreichen Zusatzmodul-/Passerellen-Tests gegen realistisch grosse, aus den echten HS26-Katalogen fiktionalisierte Testdaten (Wochentag-Ableitung, `ist_zusatzmodul`-Kennzeichnung, Konflikterkennung über Haupt- und Zusatzliste hinweg, Modul-Nr.-Kollisionsszenario, Export bei realistischem Umfang) sowie gezielter Tests für die wenigen reinen (oder nur lesend auf `st.session_state` zugreifenden), Streamlit-unabhängigen Hilfsfunktionen in `src/app.py` (Kurznamen-Kürzung, Kurs-Nr-Kacheltext, Pruefungseinsicht-Erkennung, Quelle-Spalte, Schritt-3-Wochensortierung/Prüfungs- und Konflikt-Markierung, "versteckte Auswahl durch aktive Filter"-Zähler, Wochenplan-Gantt-Kurzcode, Überlappungs-Chart-Kurzlabel). Volle Details, welche Datei was abdeckt und was bewusst nicht getestet ist: [docs/TESTING-README.md](docs/TESTING-README.md).
+694 Tests über 20 Dateien (`tests/test_models.py`, `tests/test_scheduler.py`, `tests/test_export.py`, `tests/test_i18n.py`, `tests/test_data_loader.py`, `tests/test_zusatzmodule_fixtures.py`, `tests/test_zusatzmodule_allowlist.py`, `tests/test_deployment_config.py`, `tests/test_app_helpers.py`, `tests/test_upload_guard.py`, `tests/test_audit_hardening.py`, `tests/test_language_state.py`, `tests/test_export_tab_ux.py`, `tests/test_export_consistency.py`, `tests/test_guided_planning_flow.py`, `tests/test_static_checks.py`, `tests/test_plan_document.py` u. a.), inkl. Konsistenzcheck der de/en/fr-Übersetzungen (deckt auch die `feedback.*`-Keys des Feedback-Tabs ab), Fehlerpfaden (fehlende Pflichtspalten, komplett ungültige Daten), mehrerer Regressionstests für real gefundene Bugs (NaT-Datumsabsturz, ICS-Export liess Termine ohne Datum verschwinden, `requirements.txt`-numpy-Pin), der umfangreichen Zusatzmodul-/Passerellen-Tests gegen realistisch grosse, aus den echten HS26-Katalogen fiktionalisierte Testdaten (Wochentag-Ableitung, `ist_zusatzmodul`-Kennzeichnung, Konflikterkennung über Haupt- und Zusatzliste hinweg, Modul-Nr.-Kollisionsszenario, Export bei realistischem Umfang) sowie gezielter Tests für die wenigen reinen (oder nur lesend auf `st.session_state` zugreifenden), Streamlit-unabhängigen Hilfsfunktionen in `src/app.py` (Kurznamen-Kürzung, Kurs-Nr-Kacheltext, Pruefungseinsicht-Erkennung, Quelle-Spalte, Schritt-3-Wochensortierung/Prüfungs- und Konflikt-Markierung, "versteckte Auswahl durch aktive Filter"-Zähler, Wochenplan-Gantt-Kurzcode, Überlappungs-Chart-Kurzlabel). Volle Details, welche Datei was abdeckt und was bewusst nicht getestet ist: [docs/TESTING-README.md](docs/TESTING-README.md).
 
 ## Testdaten
 
@@ -263,7 +266,8 @@ zhaw-msc-psy_timetable-planner/
 │   ├── models.py
 │   ├── pdf_writer.py
 │   ├── plan_document.py
-│   └── scheduler.py
+│   ├── scheduler.py
+│   └── ui_theme.py        (Design-Tokens, Diagrammpaletten und CSS)
 ├── tests/
 │   ├── fixtures/
 │   │   └── vorlesungsverzeichnis_fiktiv.xlsx  (fiktive Testdaten, eingecheckt)
@@ -299,7 +303,7 @@ zhaw-msc-psy_timetable-planner/
 	- im Terminal-Log nachsehen (siehe "Fehlerbehandlung und Logging") – dort steht bei unerwarteten Fehlern der vollständige Python-Traceback, bei erwarteten Datenproblemen (z. B. eine fehlgeschlagene Zeilenvalidierung) eine genauere Meldung inkl. Zeilennummer
 - Warum kein `matplotlib` als Abhängigkeit: die farbig hinterlegten Überlappungs-/Risikowerte in den Tabellen sehen aus wie pandas' `Styler.background_gradient()`, sind aber bewusst selbst gebaut (`_style_sequential_red` in `src/app.py`) – `background_gradient()` bricht sonst beim ersten Zugriff mit `ImportError: background_gradient requires matplotlib.` ab, da `matplotlib` nirgends in `requirements.txt`/`environment.yaml` steht. Beim Ergänzen neuer farbcodierter Tabellen bitte diese Funktion wiederverwenden statt `background_gradient()` neu einzuführen
 - `.streamlit/config.toml` (setzt `primaryColor` auf ZHAW Blau, damit native Streamlit-Steuerelemente wie Radio-Buttons/Checkboxen/Toggles/Buttons nicht mehr Streamlits Standard-Rot verwenden) wird nur erkannt, wenn es relativ zum **Arbeitsverzeichnis der Shell** beim Start liegt – also im Repo-Root, wenn wie dokumentiert per `streamlit run src/app.py` **aus dem Repo-Root** gestartet wird. Ein Start via `cd src && streamlit run app.py` (Arbeitsverzeichnis wäre dann `src/`) findet die Datei nicht und die Steuerelemente fallen zurück auf Streamlits Standardfarbe – falls Buttons/Radios plötzlich wieder rot statt ZHAW-blau erscheinen, zuerst das Arbeitsverzeichnis beim Start prüfen, nicht den Farbwert
-- Farben/Kontraste stimmen für ein bestimmtes UI-Element (Button, Tabelle, Dropdown, Chart-Text) nach einem Theme-Wechsel nicht: `_inject_design_system_css()` in `src/app.py` deckt Streamlits native Widgets nur ab, wenn sie dort explizit per CSS-Selektor angesprochen werden (`.stButton`, `.stTextInput input`, `[data-baseweb="select"]` usw.) – ein neuer, noch nicht dort erfasster Widget-Typ fällt sonst auf Streamlits eigenes, vom App-Theme-Toggle unabhängiges natives Erscheinungsbild zurück. Bei einem neuen Widget-Typ in der UI immer in beiden Themes im Browser gegenprüfen, nicht nur im Code lesen (siehe auch "What isn't covered" in [docs/TESTING-README.md](docs/TESTING-README.md))
+- Farben/Kontraste stimmen für ein bestimmtes UI-Element (Button, Tabelle, Dropdown, Chart-Text) nach einem Theme-Wechsel nicht: `_inject_design_system_css()` in `src/ui_theme.py` deckt Streamlits native Widgets nur ab, wenn sie dort explizit per CSS-Selektor angesprochen werden (`.stButton`, `.stTextInput input`, `[data-baseweb="select"]` usw.) – ein neuer, noch nicht dort erfasster Widget-Typ fällt sonst auf Streamlits eigenes, vom App-Theme-Toggle unabhängiges natives Erscheinungsbild zurück. Bei einem neuen Widget-Typ in der UI immer in beiden Themes im Browser gegenprüfen, nicht nur im Code lesen (siehe auch "What isn't covered" in [docs/TESTING-README.md](docs/TESTING-README.md))
 - Beide QR-Codes (E-Mail-/Bug-Tab und Umfrage) werden lokal erzeugt (`qrcode`); es wird kein externer QR-Dienst kontaktiert.
 
 ## Datenschutz
