@@ -56,7 +56,7 @@ Funktionen später ohne Codeänderung wieder aktiviert werden können.
 | `MAX_UPLOAD_ROWS` | `int` | `5000` | Höchstzahl Datenzeilen einer Kursliste (echte Listen: einige hundert). Schützt vor kleinen Dateien mit sehr vielen Zeilen. |
 | `MAX_CONFLICT_PAIRS` | `int` | `20000` | Sicherheitsventil der Konfliktsuche über die ganze hochgeladene Liste: stoppt nach so vielen Paaren. |
 | `MAX_UPLOAD_MB` | `int` | `10` | Grösste erlaubte Datei beim Upload (MB). Muss mit `maxUploadSize` in `.streamlit/config.toml` übereinstimmen (Test). |
-| `SHOW_PLAN_DOCUMENT_EXPORT` | `bool` | `False` | Zeigt im Export-Reiter zusätzlich die Planübersicht als PDF (entwickelt und getestet, noch nicht freigeschaltet). |
+| `SHOW_PLAN_DOCUMENT_EXPORT` | `bool` | `True` | Zeigt im Export-Reiter den Abschnitt "Zusammenfassung zum Lesen und Ausdrucken (PDF)". `False` blendet ihn wieder aus. |
 
 *(Diese Tabelle wächst mit jedem weiteren Flag - siehe die einzelnen
 Abschnitte unten für Details. Neue Einträge werden in dem Commit ergänzt,
@@ -319,14 +319,16 @@ kann es exportiert werden.
 
 ## `SHOW_PLAN_DOCUMENT_EXPORT`
 
-**Was:** Ob der Export-Reiter zusätzlich die **Planübersicht als PDF**
-anbietet (gewählte Module und Kurse mit Gruppen/Dozierenden, Prüfungstermine,
+**Was:** Ob der Export-Reiter die **Zusammenfassung als PDF** anbietet
+(gewählte Module und Kurse mit Gruppen/Dozierenden, Prüfungstermine,
 typische Woche als Raster, Überschneidungen, alle Termine nach Kalenderwoche).
 
-**Default `False`:** Das Dokument ist vollständig entwickelt und getestet
+**Default `True`** (seit Dezember 2026 sichtbar). Das Dokument ist getestet
 (`src/plan_document.py`, `src/pdf_writer.py`, `tests/test_plan_document.py`,
-`tests/test_pdf_writer.py`), wird aber bewusst noch nicht angezeigt.
-Einschalten: Flag auf `True` setzen, sonst ist nichts zu ändern.
+`tests/test_pdf_writer.py`, `tests/test_export_consistency.py`,
+`tests/test_export_tab_ux.py`). `False` ist ein Notschalter: der Abschnitt
+verschwindet, sonst ist nichts zu ändern. Ein fehlgeschlagener PDF-Bau
+betrifft nie die anderen Downloads (eigene Fehlermeldung nur für das PDF).
 
 ## `MAX_UPLOAD_MB`
 

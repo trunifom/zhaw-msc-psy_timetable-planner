@@ -468,6 +468,6 @@ Rückmeldung: zu viele bunte Emojis. Jetzt nur noch schlichte Textzeichen (✓ �
   "Konfliktanalyse"), mit Rückblick auf Module/Kurse, ICS (Outlook) zuerst, Excel danach. Die Bestätigungs-Checkbox
   "Planung abgeschlossen" ist entfallen (Export sofort ab der ersten Auswahl).
 - **PDF-Planübersicht:** `src/plan_document.py` (+ eigener Mini-PDF-Writer `src/pdf_writer.py`, da keine PDF-Bibliothek im Projekt ist
-  und keine neue Abhängigkeit hinzukommen sollte). Fertig und getestet, per `SHOW_PLAN_DOCUMENT_EXPORT = False` noch nicht sichtbar.
+  und keine neue Abhängigkeit hinzukommen sollte). Fertig und getestet, per `SHOW_PLAN_DOCUMENT_EXPORT` seit Dezember 2026 sichtbar (als "Zusammenfassung" im Export-Reiter).
 - **Nebenbefund:** `find_time_conflicts` konnte bei datierten + undatierten Zeilen am selben Wochentag abstürzen (behoben).
 
