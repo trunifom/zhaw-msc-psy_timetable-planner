@@ -84,14 +84,18 @@ Besonders unterstützt werden:
 
 ## Architektur
 
-- Präsentation: [src/app.py](src/app.py), Design-System/CSS: [src/ui_theme.py](src/ui_theme.py)
-- Import/Bereinigung: [src/data_loader.py](src/data_loader.py)
-- Domänenmodell: [src/models.py](src/models.py)
-- Konfliktlogik: [src/scheduler.py](src/scheduler.py)
-- Kurs- und Modullogik ohne Streamlit (Kursvarianten, Gruppen, Semestergrenzen, Prüfungsmarkierung, Wochentag-Spuren): [src/course_logic.py](src/course_logic.py)
-- Sprachwechsel: [src/language_state.py](src/language_state.py) übersetzt die gespeicherten Auswahlen (Ja/Nein, Modus, Sortierung, Wochentage), damit sie beim Wechsel de/en/fr erhalten bleiben
-- Exportlogik: [src/export.py](src/export.py), PDF-Planübersicht: [src/plan_document.py](src/plan_document.py) und [src/pdf_writer.py](src/pdf_writer.py)
-- Übersetzungen: [src/i18n.py](src/i18n.py)
+`src/app.py` ist nur noch der schlanke Einstiegspunkt (Seiten-Setup, Theme-/Sprach-Bootstrap, Sidebar, Kopfzeile und das Tab-Layout in `main()`). Die Oberfläche steckt in kleinen Modulen, die in Schichten geordnet sind - ein Modul importiert nur Module einer tieferen Schicht (`tests/test_module_layers.py` prüft das):
+
+| Schicht | Module |
+|---|---|
+| Backend ohne Streamlit | [models.py](src/models.py) (Domänenmodell), [data_loader.py](src/data_loader.py) (Import/Bereinigung), [scheduler.py](src/scheduler.py) (Konfliktlogik), [course_logic.py](src/course_logic.py) (Kursvarianten, Gruppen, Semestergrenzen, Prüfungsmarkierung, Wochentag-Spuren), [export.py](src/export.py) (Excel/ICS), [plan_document.py](src/plan_document.py) + [pdf_writer.py](src/pdf_writer.py) (PDF-Planübersicht) |
+| Texte, Design, Zustand | [i18n.py](src/i18n.py) + [ui_text.py](src/ui_text.py) (`t()`/`c()`), [language_state.py](src/language_state.py) (Sprachwechsel übersetzt die gespeicherten Auswahlen), [ui_theme.py](src/ui_theme.py) (Design-Tokens, Diagrammpaletten, CSS), [app_settings.py](src/app_settings.py) (Schalter), [app_state.py](src/app_state.py) (Session-Initialisierung), [logging_setup.py](src/logging_setup.py) |
+| UI-Bausteine | [ui_components.py](src/ui_components.py) (`card`, `badge`, Feedback-/Umfrage-Tab), [table_styles.py](src/table_styles.py), [ui_labels.py](src/ui_labels.py), [group_logic.py](src/group_logic.py), [filters.py](src/filters.py), [selection_widgets.py](src/selection_widgets.py), [absence.py](src/absence.py), [charts.py](src/charts.py), [conflict_summary.py](src/conflict_summary.py) |
+| Abschnitte / Tabs | [upload_section.py](src/upload_section.py), [guided_planning.py](src/guided_planning.py) (+ [guided_review.py](src/guided_review.py)), [tab_dashboard.py](src/tab_dashboard.py), [tab_timetable.py](src/tab_timetable.py), [tab_conflicts.py](src/tab_conflicts.py), [export_tab.py](src/export_tab.py), [tab_raw_data.py](src/tab_raw_data.py) |
+| Einstieg | [app.py](src/app.py) |
+
+Wer eine Funktion sucht, die früher in `src/app.py` stand: die Namen sind unverändert geblieben (`grep -rn "def _semester_grid_figure" src/` findet sie in `charts.py`). Ältere Dokumente verweisen teils noch mit Zeilennummern auf `app.py`; das sind historische Angaben.
+
 - i18n-Konventionen: [docs/i18n-README.md](docs/i18n-README.md)
 - Test-Suite im Detail: [docs/TESTING-README.md](docs/TESTING-README.md)
 
@@ -210,7 +214,7 @@ Details und Regeln siehe [docs/i18n-README.md](docs/i18n-README.md).
 Zwei getrennte Kanäle, mit Absicht unterschiedlich:
 
 - **UI-Meldungen** (`st.error`/`st.warning`/`st.info`/`st.toast`): kurz, auf Deutsch/Englisch/Französisch übersetzt, für Studierende gedacht. Technische Pydantic-Fehler werden dabei automatisch zu lesbaren "Feld: Meldung"-Zeilen zusammengefasst statt als rohe mehrzeilige Fehlerdumps angezeigt zu werden.
-- **Server-seitiges Logging** (Python `logging`, in `src/app.py`, `src/data_loader.py`, `src/export.py`, `src/i18n.py`): ausführlicher, mit Zeitstempel, Modulname und bei unerwarteten Fehlern vollständigem Traceback. **Erscheint nicht in der Streamlit-Oberfläche**, sondern ausschliesslich im Terminal, in dem `streamlit run src/app.py` läuft (bzw. im Log der Deployment-Umgebung).
+- **Server-seitiges Logging** (Python `logging`, über `src/logging_setup.py`; genutzt in `src/app.py`, `src/data_loader.py`, `src/export.py`, `src/i18n.py`, `src/upload_section.py`, `src/export_tab.py`): ausführlicher, mit Zeitstempel, Modulname und bei unerwarteten Fehlern vollständigem Traceback. **Erscheint nicht in der Streamlit-Oberfläche**, sondern ausschliesslich im Terminal, in dem `streamlit run src/app.py` läuft (bzw. im Log der Deployment-Umgebung).
 
 Wenn eine Nutzer:in eine Fehlermeldung meldet, steht die kurze Version in der UI – die Details für die Diagnose stehen im Terminal-Log. Log-Level: `INFO` (normaler Ablauf, z. B. welches Excel-Sheet erkannt wurde), `WARNING` (erwartete Datenprobleme, z. B. eine Zeile ohne gültiges Datum), `ERROR`/Traceback (unerwartete Fehler).
 
@@ -219,7 +223,7 @@ Wenn eine Nutzer:in eine Fehlermeldung meldet, steht die kurze Version in der UI
 Syntaxcheck:
 
 ```bash
-python -m py_compile src/app.py src/data_loader.py src/models.py src/scheduler.py src/export.py src/i18n.py
+python -m py_compile src/*.py
 ```
 
 pytest:
@@ -228,7 +232,7 @@ pytest:
 pytest -q
 ```
 
-694 Tests über 20 Dateien (`tests/test_models.py`, `tests/test_scheduler.py`, `tests/test_export.py`, `tests/test_i18n.py`, `tests/test_data_loader.py`, `tests/test_zusatzmodule_fixtures.py`, `tests/test_zusatzmodule_allowlist.py`, `tests/test_deployment_config.py`, `tests/test_app_helpers.py`, `tests/test_upload_guard.py`, `tests/test_audit_hardening.py`, `tests/test_language_state.py`, `tests/test_export_tab_ux.py`, `tests/test_export_consistency.py`, `tests/test_guided_planning_flow.py`, `tests/test_static_checks.py`, `tests/test_plan_document.py` u. a.), inkl. Konsistenzcheck der de/en/fr-Übersetzungen (deckt auch die `feedback.*`-Keys des Feedback-Tabs ab), Fehlerpfaden (fehlende Pflichtspalten, komplett ungültige Daten), mehrerer Regressionstests für real gefundene Bugs (NaT-Datumsabsturz, ICS-Export liess Termine ohne Datum verschwinden, `requirements.txt`-numpy-Pin), der umfangreichen Zusatzmodul-/Passerellen-Tests gegen realistisch grosse, aus den echten HS26-Katalogen fiktionalisierte Testdaten (Wochentag-Ableitung, `ist_zusatzmodul`-Kennzeichnung, Konflikterkennung über Haupt- und Zusatzliste hinweg, Modul-Nr.-Kollisionsszenario, Export bei realistischem Umfang) sowie gezielter Tests für die wenigen reinen (oder nur lesend auf `st.session_state` zugreifenden), Streamlit-unabhängigen Hilfsfunktionen in `src/app.py` (Kurznamen-Kürzung, Kurs-Nr-Kacheltext, Pruefungseinsicht-Erkennung, Quelle-Spalte, Schritt-3-Wochensortierung/Prüfungs- und Konflikt-Markierung, "versteckte Auswahl durch aktive Filter"-Zähler, Wochenplan-Gantt-Kurzcode, Überlappungs-Chart-Kurzlabel). Volle Details, welche Datei was abdeckt und was bewusst nicht getestet ist: [docs/TESTING-README.md](docs/TESTING-README.md).
+3 837 Tests über 44 Dateien (Laufzeit gut 10 Minuten). Sie decken ab: Datenmodell, Scheduler, Export (ICS, Excel, PDF), Upload-Prüfung, Konsistenz der de/en/fr-Übersetzungen, Zusatzmodule (Passerelle) mit realistisch grossen Testdaten, den geführten Planungsablauf per Streamlit-AppTest sowie **jedes Oberflächen-Modul einzeln** (`absence`, `charts`, `conflict_summary`, `filters`, `group_logic`, `guided_planning`, `selection_widgets`, `tab_*`, `ui_*` u. a.). Dazu kommen Architekturtests (`tests/test_module_layers.py`: Schichten, keine Importzyklen, `app.py` unter 700 Zeilen) und ein statischer Check (`ruff --select F`). Für jeden real gefundenen Fehler gibt es einen Regressionstest. Details, was welche Datei abdeckt und was bewusst nicht getestet ist: [docs/TESTING-README.md](docs/TESTING-README.md).
 
 ## Testdaten
 
@@ -257,17 +261,11 @@ zhaw-msc-psy_timetable-planner/
 │   ├── i18n-README.md
 │   └── TESTING-README.md
 ├── src/
-│   ├── app.py
-│   ├── course_logic.py
-│   ├── data_loader.py
-│   ├── export.py
-│   ├── i18n.py
-│   ├── language_state.py
-│   ├── models.py
-│   ├── pdf_writer.py
-│   ├── plan_document.py
-│   ├── scheduler.py
-│   └── ui_theme.py        (Design-Tokens, Diagrammpaletten und CSS)
+│   ├── app.py             (Einstiegspunkt: Seiten-Setup, Sidebar, Tab-Layout)
+│   ├── Backend:           models, data_loader, scheduler, course_logic, export, plan_document, pdf_writer
+│   ├── Texte/Design:      i18n, ui_text, language_state, ui_theme (Tokens, Paletten, CSS), app_settings, app_state, logging_setup
+│   ├── UI-Bausteine:      ui_components, table_styles, ui_labels, group_logic, filters, selection_widgets, absence, charts, conflict_summary
+│   └── Abschnitte/Tabs:   upload_section, guided_planning, guided_review, tab_dashboard, tab_timetable, tab_conflicts, export_tab, tab_raw_data
 ├── tests/
 │   ├── fixtures/
 │   │   └── vorlesungsverzeichnis_fiktiv.xlsx  (fiktive Testdaten, eingecheckt)
@@ -301,7 +299,7 @@ zhaw-msc-psy_timetable-planner/
 	- Zeiten wirken falsch: ICS-Zeiten werden als UTC exportiert (Europe/Zurich-Umrechnung inkl. Sommer-/Winterzeit); der Kalenderclient sollte sie automatisch in die lokale Zeitzone umrechnen
 - Eine Fehlermeldung in der App ist zu knapp, um das Problem zu verstehen:
 	- im Terminal-Log nachsehen (siehe "Fehlerbehandlung und Logging") – dort steht bei unerwarteten Fehlern der vollständige Python-Traceback, bei erwarteten Datenproblemen (z. B. eine fehlgeschlagene Zeilenvalidierung) eine genauere Meldung inkl. Zeilennummer
-- Warum kein `matplotlib` als Abhängigkeit: die farbig hinterlegten Überlappungs-/Risikowerte in den Tabellen sehen aus wie pandas' `Styler.background_gradient()`, sind aber bewusst selbst gebaut (`_style_sequential_red` in `src/app.py`) – `background_gradient()` bricht sonst beim ersten Zugriff mit `ImportError: background_gradient requires matplotlib.` ab, da `matplotlib` nirgends in `requirements.txt`/`environment.yaml` steht. Beim Ergänzen neuer farbcodierter Tabellen bitte diese Funktion wiederverwenden statt `background_gradient()` neu einzuführen
+- Warum kein `matplotlib` als Abhängigkeit: die farbig hinterlegten Überlappungs-/Risikowerte in den Tabellen sehen aus wie pandas' `Styler.background_gradient()`, sind aber bewusst selbst gebaut (`_style_sequential_red` in `src/table_styles.py`) – `background_gradient()` bricht sonst beim ersten Zugriff mit `ImportError: background_gradient requires matplotlib.` ab, da `matplotlib` nirgends in `requirements.txt`/`environment.yaml` steht. Beim Ergänzen neuer farbcodierter Tabellen bitte diese Funktion wiederverwenden statt `background_gradient()` neu einzuführen
 - `.streamlit/config.toml` (setzt `primaryColor` auf ZHAW Blau, damit native Streamlit-Steuerelemente wie Radio-Buttons/Checkboxen/Toggles/Buttons nicht mehr Streamlits Standard-Rot verwenden) wird nur erkannt, wenn es relativ zum **Arbeitsverzeichnis der Shell** beim Start liegt – also im Repo-Root, wenn wie dokumentiert per `streamlit run src/app.py` **aus dem Repo-Root** gestartet wird. Ein Start via `cd src && streamlit run app.py` (Arbeitsverzeichnis wäre dann `src/`) findet die Datei nicht und die Steuerelemente fallen zurück auf Streamlits Standardfarbe – falls Buttons/Radios plötzlich wieder rot statt ZHAW-blau erscheinen, zuerst das Arbeitsverzeichnis beim Start prüfen, nicht den Farbwert
 - Farben/Kontraste stimmen für ein bestimmtes UI-Element (Button, Tabelle, Dropdown, Chart-Text) nach einem Theme-Wechsel nicht: `_inject_design_system_css()` in `src/ui_theme.py` deckt Streamlits native Widgets nur ab, wenn sie dort explizit per CSS-Selektor angesprochen werden (`.stButton`, `.stTextInput input`, `[data-baseweb="select"]` usw.) – ein neuer, noch nicht dort erfasster Widget-Typ fällt sonst auf Streamlits eigenes, vom App-Theme-Toggle unabhängiges natives Erscheinungsbild zurück. Bei einem neuen Widget-Typ in der UI immer in beiden Themes im Browser gegenprüfen, nicht nur im Code lesen (siehe auch "What isn't covered" in [docs/TESTING-README.md](docs/TESTING-README.md))
 - Beide QR-Codes (E-Mail-/Bug-Tab und Umfrage) werden lokal erzeugt (`qrcode`); es wird kein externer QR-Dienst kontaktiert.

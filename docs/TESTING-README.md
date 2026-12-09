@@ -2,7 +2,7 @@
 
 This project has an automated pytest suite (`tests/`) covering the data
 pipeline, domain model, conflict logic, export logic, and translations -
-everything that sits behind the Streamlit UI in `src/app.py`.
+everything that sits behind the Streamlit UI, plus (since the 2026-12 split of `src/app.py` into small modules) direct tests for each UI module - see the last section.
 
 ## Running the tests
 
@@ -953,3 +953,36 @@ alle Tabs prüfen (erwartet: keine `stException`, A11 mit Wahl je Gruppe/Halbkla
   0 Konflikte; Export-Reiter zeigt genau diese zwei Kurse. PDF-Layout zusätzlich mit Ghostscript/pdftoppm gerendert und
   für alle realen und fiktiven Testdateien (bis 1181 Zeilen = 68 Seiten, ca. 1 s) ohne Ghostscript-Meldung geöffnet.
 
+## Modul-Tests nach dem Umbau von `app.py` (2026-12)
+
+`src/app.py` wurde von 6 077 auf unter 600 Zeilen verkleinert; die Oberfläche steckt jetzt in eigenen Modulen
+(siehe "Architektur" im README). Jedes Modul hat eine eigene Testdatei mit direkten Tests (Normalfall, jeder Zweig,
+Grenzwerte, leere/ungültige Eingaben, Sprachen de/en/fr, Eingaben bleiben unverändert):
+
+| Testdatei | Modul(e) | Art |
+|---|---|---|
+| `test_module_layers.py` | alle | Architektur-Wächter: jedes Modul hat eine Schicht, importiert nur tiefere Schichten, kein Importzyklus, Backend ohne Streamlit, `app.py` bleibt klein und definiert nur Seiten-Funktionen |
+| `test_course_logic.py` | `course_logic` | rein, inkl. zufallsgesteuerter Eigenschaftstests mit festem Seed |
+| `test_group_logic.py`, `test_ui_labels.py`, `test_ui_text.py`, `test_logging_setup.py` | `group_logic`, `ui_labels`, `ui_text`, `logging_setup` | `st.session_state` direkt gesetzt, Sprache per Fixture |
+| `test_absence.py`, `test_table_styles.py`, `test_charts.py`, `test_conflict_summary.py` | `absence`, `table_styles`, `charts`, `conflict_summary` | Figuren/Styler/DataFrames werden inhaltlich geprüft (Traces, Farben, CSS pro Zelle), Streamlit-Aufrufe durch Recorder ersetzt |
+| `test_filters.py`, `test_selection_widgets.py`, `test_upload_section.py` | `filters`, `selection_widgets`, `upload_section` | Session-State, Upload-Fehlerpfade (Kodierungen, Kopfzeilen, Zeilenlimit, Dateityp) |
+| `test_export_tab_unit.py`, `test_ui_components.py`, `test_ui_theme.py` | `export_tab`, `ui_components`, `ui_theme` | inkl. HTML-Escaping, lokalem QR-Code, Kontrast aller Textfarben im hellen und dunklen Design |
+| `test_guided_review.py`, `test_app_state.py`, `test_guided_planning_units.py` | `guided_review`, `app_state`, `guided_planning` | `AppTest`-Szenarien mit kleinen, von Hand gebauten Modulen |
+| `test_tab_dashboard.py`, `test_tab_timetable.py`, `test_tab_conflicts.py`, `test_tab_raw_data.py` | die vier Tabs | `AppTest`; geprüft wird, was Studierende sehen (Kennzahlen, Tabellen, Hinweise) |
+| `test_app_entry.py` | `app` | `main()`, Sidebar, Sprach-/Theme-Wechsel im selben Rerun, Schrittanzeige, Ausfall eines Backend-Moduls |
+
+Regeln, die sich dabei bewährt haben:
+
+- **Modulweite Patches zurücksetzen.** Ein `AppTest`-Skript, das z. B. `tab_dashboard._weekday_bar_figure = ...` setzt,
+  verändert das Modul für den ganzen pytest-Prozess. Jede Testdatei, die so etwas tut, hat eine autouse-Fixture, die die
+  Attribute danach zurückstellt (ohne sie schlugen vier Tests nur in der Gesamtsuite fehl).
+- **Texte über `t()`/`get_text()` vergleichen**, nicht als Literal, ausser das Literal ist der Zweck des Tests.
+- **Gefundene Fehler**: Ein Test, der einen echten Fehler in `src/` zeigt, wird zuerst als `xfail(strict=True)` mit
+  `BUG:`-Grund geschrieben und dann mit der Korrektur entfernt. So kamen fünf Korrekturen zustande (Dark-Mode-Kontrast der
+  Akzentfarbe, gestapelte Gruppen-Marker im Wochenplan, `None`/`NaN` als leerer Absenz-Grund, abgeschnittene Gruppe in der
+  Konfliktliste, UTF-16-CSV im Upload-Check).
+- **Mutationstest als Gegenprobe.** Ein kleines Werkzeug (nicht im Repo) vertauschte Vergleiche, und/oder, Konstanten und
+  Bedingungen in den Modulen und liess die zugehörigen Tests laufen. Überlebende Mutanten zeigten Lücken (z. B. fehlende
+  Prüfung der Überlappungs-Prozente und des Dozierenden-Filters); sie wurden mit gezielten Tests geschlossen. Nicht
+  geschlossen wurden rein kosmetische Fälle (Spaltenbreiten, `hide_index`, Ränder), die `AppTest` nicht sieht.
+- Die Gesamtsuite (3 837 Tests) läuft gut 10 Minuten (viele `AppTest`-Szenarien). Einzelne Dateien: `pytest tests/test_charts.py -q`.

@@ -19,8 +19,8 @@ Stand: 2026-12-09, Branch `feature/pilot-feedback-ueberarbeitung`. Ergänzt die 
 
 | Bereich | Wert |
 |---|---|
-| Quellcode `src/` | 13 Dateien, ca. 13 300 Zeilen; `app.py` 6 077 Zeilen (vorher 6 687) |
-| Tests | 694 in 20 Dateien, alle grün; `ruff --select F` als Test |
+| Quellcode `src/` | 33 Dateien, ca. 13 800 Zeilen; `app.py` nach dem Umbau 593 Zeilen (zu Beginn der Runde 6 077; die grösste Datei ist jetzt `i18n.py` mit 1 470 Zeilen) |
+| Tests | 3 837 in 44 Dateien, alle grün (vorher 694 in 20); `ruff --select F` und ein Schichtentest als Test; Laufzeit gut 10 Minuten |
 | Laufzeit, grösste echte Liste (1 181 Zeilen), komplette Liste als Auswahl | Laden 0,4 s, Konfliktsuche 0,04 s, ICS 0,2 s, Excel 1,6 s, PDF 1,5 s |
 | Längste Funktionen | `_render_module_selection` 486 Zeilen (Komplexität 80), `render_guided_planning` 390, `render_conflict_analysis` 253, `load_schedule_from_dataframe` 224, `generate_plan_pdf` 215, `build_plan_summary` 205 (Komplexität 81) |
 
@@ -35,6 +35,17 @@ Stand: 2026-12-09, Branch `feature/pilot-feedback-ueberarbeitung`. Ergänzt die 
 | 5 | `card()` nahm ein Emoji-Argument entgegen, das nie dargestellt wurde (21 Aufrufe). | Irreführender Code, widerspricht der Regel «keine dekorativen Symbole». | Parameter entfernt (`f91725ab2`) |
 | 6 | Design-System und CSS (622 Zeilen reine Darstellungsdaten) lagen in `app.py`. | Schwer zu überblicken. | Nach `src/ui_theme.py` ausgelagert, Namen werden re-exportiert (`089c78124`) |
 | 7 | Kleinigkeiten: stilles `except Exception: pass`, zwei `raise` ohne Verkettung. | Fehlersuche, Lesbarkeit. | Präzisiert (Commit zur Doku/Feinschliff) |
+
+Beim Umbau von `app.py` (Abschnitt 7) haben die neuen Einheitstests fünf weitere echte Fehler aufgedeckt. Jeder wurde
+zuerst als erwarteter Fehlschlag (`xfail`, strikt) festgehalten und dann behoben:
+
+| # | Befund | Auswirkung | Behebung (Commit) |
+|---|---|---|---|
+| 8 | Dunkles Design: Text auf der hellen Akzentfarbe war weiss (Kontrast 1,5 : 1). | Link «Weiter» und Upload-Knopf kaum lesbar. | Eigene Textfarbe `accent-text` (`6fdb5626c`) |
+| 9 | Wochenplan: gestapelte Gruppen-Marker (z. B. Halbklasse und Gruppe) wurden abgeschnitten. | Balken verschiedener Gruppen sahen gleich aus. | Marker bleiben unterscheidbar (`078f7cd12`) |
+| 10 | Leere Absenz-Gründe (`None`/`NaN`) färbten die Zeile als Verstoss. | Falscher roter Hinweis in Tabellen. | Leere Gründe zählen nicht (`46352820e`) |
+| 11 | Konfliktliste: ein gekürzter Titel schnitt die Gruppe ab. | Zwei Konflikte unterschiedlicher Gruppen sahen identisch aus. | Gruppe wird nach dem «…» angehängt (`7e815278b`) |
+| 12 | Upload: UTF-16-CSV (Excel «Unicode-Text») wurde als Binärdatei abgelehnt. | Gültige Datei liess sich nicht laden. | UTF-16-Marker wird erkannt (`b9fea08a3`) |
 
 Zusätzlich neu im **Export** (Abschnitt 4): lesbare Kategorien, Farben, Status, Anleitung, Semester im Namen (`b2c8c35fa`, `0c92a5829`)
 und ein überarbeitetes **PDF** (`1cf31f2b8`).
@@ -78,13 +89,44 @@ Outlook (neu und klassisch), Google und Apple importieren und die Anleitung gege
 
 ## 6. Offen, nach Priorität
 
-1. **`app.py` bleibt gross (6 077 Zeilen).** Die zwei grössten Funktionen (`_render_module_selection`, `render_guided_planning`)
-   gehören in ein eigenes Modul `guided_planning.py`; die Diagramm-Bauer (`_semester_*_figure`, `_weekly_grid_figure`,
-   `_weekday_bar_figure`) in `charts.py`. Voraussetzung: `t()`/`c()` in ein kleines Modul ohne Streamlit-Abhängigkeit
-   auslagern, sonst entstehen Zirkelimporte. Die Tests greifen über `app.<name>` zu; Re-Exporte wie bei `ui_theme` halten sie gültig.
-2. **Reine Logik in `app.py`** (`_absence_*`, `_attendance_*`, Konflikt-Beschriftungen, `_group_conflict_overview`) gehört nach
-   `course_logic.py`/neues `absence.py`; dort lässt sie sich ohne AppTest prüfen (heute nur indirekt).
+1. ~~`app.py` aufteilen~~ **Erledigt** (Abschnitt 7).
+2. ~~Reine Logik aus `app.py` herauslösen~~ **Erledigt** (`absence.py`, `group_logic.py`, `conflict_summary.py`; ohne AppTest getestet).
 3. **`build_plan_summary` (Komplexität 81)** in Teilschritte zerlegen (Kurse, Sitzungen, Konflikte); vorhandene Tests (100+) sichern das ab.
 4. **Sprache:** Kalendereinträge, Excel und PDF sind nur deutsch (die Kursliste ist es auch). Die App weist ausserhalb von Deutsch darauf hin.
 5. **13 `zip()` ohne `strict=`** (ruff B905): kein Fehler bekannt, nur Absicherung gegen ungleich lange Listen.
 6. **Barrierefreiheit** nicht untersucht (bewusst nachrangig).
+7. **Wochenplan: Legende überlappt das Raster** bei späten Terminen und vielen Modulen (Abschnitt 7).
+
+## 7. Umbau von `app.py` (2026-12)
+
+`src/app.py` hatte 6 077 Zeilen. Es ist jetzt ein Einstieg mit 593 Zeilen (Seitenkonfiguration, Kopf, Seitenleiste, Reiter).
+Der Rest wurde wortgetreu verschoben, also ohne Änderung der Funktionskörper. Nachgewiesen mit einem AST-Vergleich aller 129
+ursprünglichen Definitionen und einer Prüfung auf Importzyklen. Jede der sechs Phasen wurde einzeln committet und getestet.
+
+**Schichten** (jedes Modul importiert nur aus tieferen Schichten; erzwungen von `tests/test_module_layers.py`):
+
+| Schicht | Module |
+|---|---|
+| 0 | `course_logic`, `models`, `ui_theme`, `app_settings`, `logging_setup`, `pdf_writer` |
+| 1 | `app_state`, `data_loader`, `export`, `group_logic`, `i18n`, `scheduler` |
+| 2 | `language_state`, `plan_document`, `ui_text` |
+| 3 | `filters`, `table_styles`, `ui_components`, `ui_labels` |
+| 4 | `absence`, `conflict_summary`, `export_tab`, `selection_widgets`, `tab_raw_data`, `upload_section` |
+| 5 | `charts`, `tab_conflicts` |
+| 6 | `guided_review`, `tab_dashboard`, `tab_timetable` |
+| 7 | `guided_planning` |
+| 8 | `app` |
+
+**Tests:** jedes neue Modul hat eine eigene Testdatei. Zusätzlich wurde per selbstgebautem Mutationstest geprüft, ob die Tests
+kleine Codeänderungen bemerken (Vergleiche, Grenzwerte, Standardwerte). Übrig geblieben sind fast nur Darstellungsdetails
+(Spaltenbreiten, Ränder) und gleichwertige Änderungen. Vorgehen und Regeln: [TESTING-README.md](TESTING-README.md).
+
+**Sichtprüfung nach dem Umbau:** Die App wurde im Browser (Playwright, fiktive MSc-Kursliste) durchgespielt: Upload, alle
+Kurse auswählen, alle fünf Reiter, die drei Downloads (PDF, ICS, Excel). Es gab keine Fehlermeldung und keine Ausnahme im Browser.
+
+**Ehrliche Grenze:** Die Tests prüfen Logik, Rückgabewerte und Streamlit-Elemente per AppTest, nicht das Aussehen. Bei der
+Sichtprüfung fiel ein Darstellungsfehler auf, der **schon vor dem Umbau** bestand (die Einstellung stand unverändert in
+`app.py`): Im Wochenplan überlappt die Legende «Module» das Raster, wenn Termine bis 19:00 gehen und viele Module gewählt sind
+(Ursache nicht abschliessend geklärt; im Test mit fester Breite tritt es nicht auf). Ein grösserer unterer Rand (`margin b`) allein ändert nichts.
+Ein Fix müsste die Legende mit `yref="container"` verankern und die Höhe anpassen; die Tests legen die Höhe fest
+(`tests/test_charts.py`) und müssten mit angepasst werden. Offen, siehe Abschnitt 6.

@@ -10,7 +10,9 @@ This project uses a simple key-based localization system in `src/i18n.py`.
   2. German (`de`)
   3. the key itself
 
-## Usage in `src/app.py`
+## Usage in the UI modules
+`t()` and `c()` live in `src/ui_text.py`; every UI module imports them from there (`from ui_text import t, c`).
+
 - Use `t("namespace.key")` for normal UI text.
 - Use `c("column_key")` for DataFrame and table column labels.
 
@@ -26,7 +28,7 @@ just `st.dataframe` tables: Plotly Express auto-labels a hover field with
 the DataFrame column's own name, so naming that column `c("occurrences")`/
 `c("period")` (rather than a raw internal name) makes the tooltip label
 translated for free, with no separate `hovertemplate` needed. See
-`_weekly_timeline_figure()` in `src/app.py` for an example.
+`_weekly_grid_figure()` in `src/charts.py` for an example.
 
 ## Key Naming Rules
 - Keep keys stable and lowercase.
@@ -37,7 +39,7 @@ translated for free, with no separate `hovertemplate` needed. See
 - Do not reuse one key for different meanings.
 - Prefer short, explicit keys over ambiguous ones.
 - Define each key exactly once per language block: in a Python dict literal the last duplicate silently wins. `tests/test_i18n.py` fails on duplicates.
-- Delete a key from all three languages when the text is no longer used: the same test fails for keys that appear nowhere in `src/`, `tests/` or `scripts/` as a quoted string. Keys built at run time (`col.*`, `weekday.*`, `attendance.status.*`) are exempt.
+- Delete a key from all three languages when the text is no longer used: the same test fails for keys that appear nowhere in `src/`, `tests/` or `scripts/` as a quoted string (all of `src/` except `i18n.py` is scanned, so a key used in any UI module counts). Keys built at run time (`col.*`, `weekday.*`, `attendance.status.*`) are exempt.
 
 ## Placeholders
 - Use named placeholders for dynamic text:
@@ -53,7 +55,7 @@ Example:
 ## Adding a New Language
 1. Add a new language block in `TEXTS` (for example `"it"`).
 2. Copy all keys from `de` and translate values.
-3. Add the language option in `render_sidebar()` (`app.py`).
+3. Add the language option in `_render_header_language_switcher()` and the `_language_option_to_code` map (`app.py`).
 4. Verify app import and basic rendering.
 
 ## Consistency Checklist
