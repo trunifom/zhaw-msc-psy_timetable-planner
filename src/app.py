@@ -47,12 +47,7 @@ from i18n import get_text
 from language_state import translate_choice_state
 from course_logic import (
     semester_label,
-    BIG_MODULE_MIN_COMPONENTS,
-    _COMMON_VARIANTS,
     _CONFLICT_MARKER_COLOR,
-    _EXAM_MARKER_COLOR,
-    _EXAM_MARKER_COLOR_UNSELECTED,
-    _PRUEFUNGSEINSICHT_PATTERN,
     _assign_weekday_lanes,
     _blocking_weekday_keys,
     _calendar_weeks,
@@ -63,7 +58,6 @@ from course_logic import (
     _family_variant_overrides,
     _is_exam_row,
     _is_pruefungseinsicht,
-    _is_regular_module_row,
     _lecturer_names,
     _lessons_per_week,
     _mark_conflicted_sessions,
@@ -142,8 +136,8 @@ try:
         read_csv_bytes,
         validate_upload,
     )
-    from scheduler import find_time_conflicts, find_critical_first_session_conflicts, is_same_course
-    from models import ZHAWModule
+    from scheduler import find_time_conflicts, find_critical_first_session_conflicts, is_same_course  # noqa: F401 (availability check)
+    from models import ZHAWModule  # noqa: F401 (availability check)
     from export import prepare_timetable_for_export, generate_excel_download, generate_ics_download, multi_slot_exam_keys
     from plan_document import build_plan_summary, generate_plan_pdf, format_period
     MODULES_AVAILABLE = True
@@ -4603,9 +4597,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
     )
 
     filtered: List[Any] = []
-    absent_date_set = set(absent_dates)
     for module in all_modules:
-        datum_value = getattr(module, "datum", None)
         day_label = _weekday_label(module)
         modul_nr_value = str(getattr(module, "modul_nr", "") or "")
         kurs_nr_value = str(getattr(module, "kurs_nr", "") or "")
@@ -4710,7 +4702,6 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
     # "row" selection mode below can round-trip a data_editor's checked rows
     # back to module objects via that positional id.
     modules_with_id = list(enumerate(all_modules))
-    selected_lookup = {id(m): True for m in st.session_state.get("selected_modules", [])}
     filtered_ids = set(id(m) for m in filtered)
 
     filtered_with_ids = [(idx, m) for idx, m in modules_with_id if id(m) in filtered_ids]
@@ -5678,7 +5669,6 @@ def render_dashboard(modules: List) -> None:
     st.caption(t("dashboard.caption"))
 
     total_modules = len(modules)
-    unique_days = len(set(_weekday_label(m) for m in modules))
     total_pruefungen = sum(1 for m in modules if getattr(m, "ist_pruefung", False))
     conflict_pairs = find_time_conflicts(modules)
     selected_base_count = len({_module_group_title(m) for m in modules})

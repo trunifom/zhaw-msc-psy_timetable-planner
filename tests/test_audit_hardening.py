@@ -8,7 +8,6 @@ the Export tab's per-format error handling.
 
 import io
 import random
-import zipfile
 from datetime import date, timedelta
 from pathlib import Path
 

@@ -4,7 +4,7 @@ the downloads - warnings above the buttons, an "all set" line when nothing is
 wrong, the import how-to, semester-based file names, language note.
 """
 
-from datetime import date, timedelta
+from datetime import date
 
 import pytest
 
@@ -12,7 +12,7 @@ import app
 from course_logic import semester_label
 from i18n import TEXTS, get_text
 
-from .test_export_tab_and_big_modules import SCRIPT, big_module, course_rows, run_app, small_module, texts
+from .test_export_tab_and_big_modules import big_module, run_app, small_module, texts
 
 
 def success_texts(at):

@@ -225,7 +225,7 @@ def test_zurich_to_utc_matches_the_iana_database_for_every_teaching_slot():
     for each quarter hour from 06:00 to 23:00 on every day of 2025-2030,
     including all spring/autumn switch days.
     """
-    from datetime import datetime, time, timedelta, timezone
+    from datetime import datetime, timedelta, timezone
 
     try:
         from zoneinfo import ZoneInfo

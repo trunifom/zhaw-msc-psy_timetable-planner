@@ -9,7 +9,6 @@ import io
 from datetime import date, datetime
 
 import pandas as pd
-import pytest
 
 from models import ZHAWModule
 from export import (

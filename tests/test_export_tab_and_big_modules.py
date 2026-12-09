@@ -16,10 +16,10 @@ and inject already-parsed modules into session_state instead.
 from datetime import date, timedelta
 from pathlib import Path
 
-import pytest
 from streamlit.testing.v1 import AppTest
 
 import app
+import course_logic
 from models import ZHAWModule
 from scheduler import find_time_conflicts
 
@@ -105,9 +105,9 @@ def texts(at: AppTest, kind: str) -> list[str]:
 
 
 def test_threshold_helper():
-    assert not app._starts_without_components(app.BIG_MODULE_MIN_COMPONENTS - 1)
-    assert app._starts_without_components(app.BIG_MODULE_MIN_COMPONENTS)
-    assert app.BIG_MODULE_MIN_COMPONENTS == 5
+    assert not app._starts_without_components(course_logic.BIG_MODULE_MIN_COMPONENTS - 1)
+    assert app._starts_without_components(course_logic.BIG_MODULE_MIN_COMPONENTS)
+    assert course_logic.BIG_MODULE_MIN_COMPONENTS == 5
 
 
 def test_big_module_starts_with_no_course_selected_and_says_so():

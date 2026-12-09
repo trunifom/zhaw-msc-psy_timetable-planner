@@ -31,7 +31,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import pytest
 
-from models import ZHAWModule, Weekday
+from models import ZHAWModule
 
 # Importing the full app.py module (not just a function) is unusual for
 # this test suite, but required to reach these module-private helpers.
@@ -44,6 +44,7 @@ from models import ZHAWModule, Weekday
 # file - so no UI is actually rendered and no upload/session state is
 # touched by this import.
 import app
+import course_logic
 
 
 def make_module(**overrides):
@@ -251,7 +252,7 @@ def test_mark_exam_sessions_gives_only_exam_points_the_red_outline():
     )
     app._mark_exam_sessions(fig)
     trace = fig.data[0]
-    assert trace.marker.line.color == ("white", app._EXAM_MARKER_COLOR)
+    assert trace.marker.line.color == ("white", course_logic._EXAM_MARKER_COLOR)
     assert trace.marker.line.width == (1, 3)
 
 
@@ -333,7 +334,7 @@ def test_mark_exam_sessions_with_selected_index_mutes_unselected_exams():
     )
     app._mark_exam_sessions(fig, selected_index=2)
     trace = fig.data[0]
-    assert trace.marker.line.color == (app._EXAM_MARKER_COLOR, app._EXAM_MARKER_COLOR_UNSELECTED, "white")
+    assert trace.marker.line.color == (course_logic._EXAM_MARKER_COLOR, course_logic._EXAM_MARKER_COLOR_UNSELECTED, "white")
     assert trace.marker.line.width == (3, 3, 1)
 
 
@@ -342,8 +343,8 @@ def test_semester_grid_figure_gives_unselected_exam_a_muted_outline_not_red():
     unselected_exam = make_module(modulname="Kurs B/Prüfung", modul_nr="B1", datum=date(2026, 9, 21))
     fig, _, _ = app._semester_grid_figure([selected_exam, unselected_exam], [selected_exam])
     colors = {color for trace in fig.data for color in trace.marker.line.color}
-    assert app._EXAM_MARKER_COLOR in colors
-    assert app._EXAM_MARKER_COLOR_UNSELECTED in colors
+    assert course_logic._EXAM_MARKER_COLOR in colors
+    assert course_logic._EXAM_MARKER_COLOR_UNSELECTED in colors
 
 
 def test_semester_grid_figure_only_selected_tiles_get_a_short_code_label():
