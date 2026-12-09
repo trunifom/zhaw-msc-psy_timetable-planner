@@ -163,6 +163,9 @@ def _hostile_selection():
     return rows
 
 
+CRLF = chr(13) + chr(10)
+
+
 def _unfold(ics: str) -> list[str]:
     lines: list[str] = []
     for raw in ics.split("\r\n"):
@@ -210,3 +213,115 @@ def test_hostile_text_gives_a_valid_pdf_with_every_course():
     for row in rows:
         assert row.kurs_nr in text
     assert "\x00" not in text
+
+
+# ================================================== time zone conversion
+
+def test_zurich_to_utc_matches_the_iana_database_for_every_teaching_slot():
+    """
+    The calendar file carries UTC times, converted by a hand-written DST rule
+    (no tzdata needed on the server). A wrong hour here shifts every lesson in
+    the student's Outlook, so the rule is checked against the IANA database
+    for each quarter hour from 06:00 to 23:00 on every day of 2025-2030,
+    including all spring/autumn switch days.
+    """
+    from datetime import datetime, time, timedelta, timezone
+
+    try:
+        from zoneinfo import ZoneInfo
+
+        zurich = ZoneInfo("Europe/Zurich")
+    except Exception:  # no tzdata on this machine
+        pytest.skip("IANA time zone data not available")
+
+    from export import _zurich_to_utc
+
+    day = datetime(2025, 1, 1)
+    checked = 0
+    while day.year < 2031:
+        for minutes in range(6 * 60, 23 * 60 + 1, 15):
+            local = day + timedelta(minutes=minutes)
+            expected = local.replace(tzinfo=zurich).astimezone(timezone.utc).replace(tzinfo=None)
+            assert _zurich_to_utc(local) == expected, local
+            checked += 1
+        day += timedelta(days=1)
+    assert checked > 100_000
+
+
+# ================================================== calendar file structure (RFC 5545 / Outlook)
+
+def _parse_ics(selection, **kwargs):
+    """The calendar file as (calendar-level lines, [event as {NAME: value}, alarms as nested dicts])."""
+    raw = generate_ics_download(selection, **kwargs).decode("utf-8")
+    assert raw.endswith(CRLF)
+    lines = _unfold(raw)[:-1]  # drop the empty piece after the final CRLF
+    header, events, current, alarm = [], [], None, None
+    for line in lines:
+        name, _, value = line.partition(":")
+        key = name.split(";")[0]
+        if line == "BEGIN:VEVENT":
+            current = {"_alarms": [], "_raw": {}}
+        elif line == "END:VEVENT":
+            events.append(current)
+            current = None
+        elif line == "BEGIN:VALARM":
+            alarm = {}
+        elif line == "END:VALARM":
+            current["_alarms"].append(alarm)
+            alarm = None
+        elif alarm is not None:
+            alarm[key] = value
+        elif current is not None:
+            current[key] = value
+            current["_raw"][key] = line
+        else:
+            header.append(line)
+    return header, events
+
+
+def _check_ics_structure(selection):
+    from datetime import datetime, timedelta
+
+    header, events = _parse_ics(selection, fallback_date=None)
+    assert header[0] == "BEGIN:VCALENDAR" and header[-1] == "END:VCALENDAR"
+    assert "VERSION:2.0" in header and any(h.startswith("PRODID:") for h in header)
+
+    uids = [e["UID"] for e in events]
+    assert len(set(uids)) == len(uids), "UIDs must be unique, or Outlook merges entries"
+    for event in events:
+        for required in ("UID", "DTSTAMP", "DTSTART", "SUMMARY"):
+            assert event.get(required), f"{required} missing in {event.get('SUMMARY')!r}"
+        start_line = event["_raw"]["DTSTART"]
+        if "VALUE=DATE" in start_line:  # all-day placeholder for a row without date
+            assert event["_raw"]["DTEND"].startswith("DTEND;VALUE=DATE:")
+            begin = datetime.strptime(event["DTSTART"], "%Y%m%d")
+            assert datetime.strptime(event["DTEND"], "%Y%m%d") == begin + timedelta(days=1)  # exclusive end
+        else:
+            assert event["DTSTART"].endswith("Z") and event["DTEND"].endswith("Z")  # UTC, no TZID needed
+            begin = datetime.strptime(event["DTSTART"], "%Y%m%dT%H%M%SZ")
+            end = datetime.strptime(event["DTEND"], "%Y%m%dT%H%M%SZ")
+            assert end > begin
+            assert end - begin <= timedelta(hours=14)  # a lesson, not a data error
+        for alarm in event["_alarms"]:  # Outlook rejects DISPLAY alarms without DESCRIPTION
+            assert alarm.get("ACTION") == "DISPLAY" and alarm.get("TRIGGER") and alarm.get("DESCRIPTION")
+
+
+@pytest.mark.parametrize("path", CATALOGUES, ids=lambda p: p.name)
+def test_calendar_file_is_structurally_valid_for_every_module(path):
+    for key, selection in _selections(path).items():
+        try:
+            _check_ics_structure(selection)
+        except AssertionError as exc:
+            raise AssertionError(f"{path.name} / {key}: {exc}") from exc
+
+
+def test_all_day_placeholders_use_the_fallback_date_and_stay_valid():
+    from datetime import date
+
+    rows = [m for m in _load(FIXTURES / "vorlesungsverzeichnis_fiktiv.xlsx")][:5]
+    undated = [m.model_copy(update={"datum": None}) for m in rows]
+    header, events = _parse_ics(undated, fallback_date=date(2027, 2, 15))
+    assert len(events) == len(undated)
+    assert all(e["DTSTART"] == "20270215" and "VALUE=DATE" in e["_raw"]["DTSTART"] for e in events)
+    assert all(e["TRANSP"] == "TRANSPARENT" for e in events)  # must not block the calendar day
+    assert len({e["UID"] for e in events}) == len(events)
