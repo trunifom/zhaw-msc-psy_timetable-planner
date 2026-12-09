@@ -126,7 +126,7 @@ def test_ics_exam_title_has_no_duplicate_pruefung_suffix(fixture_modules):
     # Source names often already end in "/ PRUEFUNG" (ZHAW export
     # convention); the title marker shouldn't repeat that.
     ics_text = generate_ics_download(fixture_modules, calendar_name="Test").decode("utf-8")
-    summary_lines = [l for l in ics_text.split("\r\n") if l.startswith("SUMMARY:") and "Pruefung" in l]
+    summary_lines = [l for l in ics_text.split("\r\n") if l.startswith("SUMMARY:") and "Prüfung" in l]
     assert summary_lines
     assert all(not l.rstrip().upper().endswith("PRUEFUNG") for l in summary_lines)
 

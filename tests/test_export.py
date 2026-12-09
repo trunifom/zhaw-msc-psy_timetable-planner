@@ -132,7 +132,7 @@ def test_summary_plain_module_has_no_marker():
 def test_summary_exam_gets_warning_marker():
     m = make_module(modulname="Theorie", ist_pruefung=True)
     summary = _event_summary(m, has_date=True)
-    assert summary.startswith("⚠️")
+    assert summary.startswith("⚠ Prüfung")
     assert "Theorie" in summary
 
 
@@ -144,16 +144,16 @@ def test_summary_exam_suffix_in_source_name_is_not_duplicated():
     assert not summary.upper().rstrip().endswith("PRUEFUNG")
 
 
-def test_summary_missing_date_gets_question_mark_marker():
+def test_summary_missing_date_gets_warning_marker():
     m = make_module(modulname="Kurs")
     summary = _event_summary(m, has_date=False)
-    assert summary.startswith("❓")
+    assert summary.startswith("⚠ Kein Datum")
 
 
 def test_summary_exam_without_date_shows_both_conditions():
     m = make_module(modulname="Kurs", ist_pruefung=True)
     summary = _event_summary(m, has_date=False)
-    assert "⚠️" in summary
+    assert "⚠" in summary and "Prüfung" in summary
     assert "unbekannt" in summary.lower()
 
 
@@ -301,27 +301,27 @@ def _exam(title="A11-5 Praesentation", kurs="A11-5", d=date(2027, 1, 12), start=
 
 def test_multi_slot_exam_is_marked_open_in_calendar_with_soft_wording():
     ics = _unfold(generate_ics_download([_exam(start="08:15", end="12:00"), _exam(start="13:15", end="17:00")]))
-    assert sum(1 for l in ics.splitlines() if l.startswith("SUMMARY:") and "Slot offen" in l) == 2
+    assert sum(1 for l in ics.splitlines() if l.startswith("SUMMARY:") and "Zeitfenster offen" in l) == 2
     assert "sollte in der Vorlesung" in ics and "myZHAW" in ics
     assert "Vermutlich" in ics  # hedged, no guarantee
 
 
 def test_single_exam_gets_no_slot_note():
     ics = _unfold(generate_ics_download([_exam()]))
-    assert "Slot offen" not in ics and "Zeitslot" not in ics
+    assert "Zeitfenster offen" not in ics and "eigenem Zeitfenster" not in ics
 
 
 def test_undecided_group_note_only_for_listed_courses_and_not_for_exams():
     lesson = make_module(modulname="A11-1 Sucht - Gruppe A", kurs_nr="A11-1", datum=date(2026, 9, 14))
     other = make_module(modulname="B1-1 Anderes", kurs_nr="B1-1", datum=date(2026, 9, 15))
     ics = _unfold(generate_ics_download([lesson, other], undecided_courses=["A11-1"]))
-    assert ics.count("Gruppe noch nicht gewaehlt") == 1
-    assert "koennte zu einer anderen Gruppe" in ics
+    assert ics.count("Gruppe noch nicht gewählt") == 1
+    assert "könnte zu einer anderen Gruppe" in ics
 
 
 def test_calendar_carries_a_no_guarantee_disclaimer():
     ics = _unfold(generate_ics_download([make_module()]))
-    assert "ohne Gewaehr" in ics
+    assert "ohne Gewähr" in ics
 
 
 def test_excel_gets_hinweis_column_only_when_there_is_a_note():
@@ -329,3 +329,61 @@ def test_excel_gets_hinweis_column_only_when_there_is_a_note():
     assert "Hinweis" not in plain.columns
     df = prepare_timetable_for_export([_exam(start="08:15", end="12:00"), _exam(start="13:15", end="17:00")])
     assert df["Hinweis"].str.contains("myZHAW").all()
+
+
+# --- audit round 2 (2026-12): ICS details a calendar client cares about ----------
+
+def test_ics_ends_with_a_final_crlf():
+    assert generate_ics_download([make_module()]).endswith(b"END:VCALENDAR" + bytes([13, 10]))
+
+
+def test_location_line_only_when_a_room_is_known():
+    without = _unfold(generate_ics_download([make_module(raum="N/A")]))
+    assert "LOCATION" not in without
+    with_room = _unfold(generate_ics_download([make_module(raum="TN E0.12")]))
+    assert "LOCATION:TN E0.12" in with_room
+
+
+def test_undated_exam_gets_no_reminders_but_a_dated_one_does():
+    undated = _unfold(generate_ics_download([make_module(modulname="Kurs", pruefung_flag="Prüfung")]))
+    assert "BEGIN:VALARM" not in undated and "PRIORITY" not in undated
+    dated = _unfold(generate_ics_download([make_module(modulname="Kurs", pruefung_flag="Prüfung", datum=date(2027, 6, 1))]))
+    assert dated.count("BEGIN:VALARM") == 2 and "PRIORITY:1" in dated
+
+
+def test_undecided_group_sessions_are_labelled_in_the_title_and_do_not_block_the_calendar():
+    rows = [
+        make_module(modulname=f"KP11-1 Klinik - Gruppe {g}", kurs_nr="KP11-1", datum=date(2027, 5, 21)) for g in "AB"
+    ]
+    ics = _unfold(generate_ics_download(rows, undecided_courses=["KP11-1"]))
+    assert ics.count("(Gruppe offen)") == 2
+    assert ics.count("TRANSP:TRANSPARENT") == 2 and "TRANSP:OPAQUE" not in ics
+    decided = _unfold(generate_ics_download(rows[:1]))
+    assert "Gruppe offen" not in decided and "TRANSP:OPAQUE" in decided
+
+
+def test_uids_depend_on_the_group_not_on_the_input_order():
+    rows = [
+        make_module(modulname=f"KP11-1 Klinik - Gruppe {g}", kurs_nr="KP11-1", datum=date(2027, 5, 21)) for g in "ABC"
+    ]
+
+    def uid_by_group(selection):
+        text = _unfold(generate_ics_download(selection))
+        result = {}
+        for block in text.split("BEGIN:VEVENT")[1:]:
+            uid = next(l for l in block.splitlines() if l.startswith("UID:"))
+            summary = next(l for l in block.splitlines() if l.startswith("SUMMARY:"))
+            result[summary[-1]] = uid
+        return result
+
+    forward = uid_by_group(rows)
+    assert uid_by_group(list(reversed(rows))) == forward  # order does not matter
+    assert uid_by_group(rows[1:2])["B"] == forward["B"]  # deciding on group B keeps B's UID
+    assert len(set(forward.values())) == 3
+
+
+def test_ics_text_uses_real_umlauts():
+    ics = _unfold(generate_ics_download([make_module(modulname="Kurs", pruefung_flag="Prüfung", datum=date(2027, 6, 1))]))
+    for ascii_spelling in ("Pruefung", "Persoenlicher", "Gewaehr", "Ankuendigungen"):
+        assert ascii_spelling not in ics
+    assert "Prüfung" in ics and "Persönlicher" in ics

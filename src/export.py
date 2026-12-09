@@ -24,6 +24,8 @@ import logging
 from datetime import datetime, date, time, timedelta, timezone
 from typing import Iterable, Any
 
+from course_logic import _split_course_variant
+
 # Same self-contained per-module logging pattern as data_loader.py/app.py -
 # see app.py's "0. LOGGING" section for why (Streamlit never surfaces this
 # in the UI; it only ever reaches the terminal running `streamlit run`).
@@ -133,6 +135,15 @@ def _format_number(value: Any) -> str | None:
     return f"{number:g}"
 
 
+def _group_slug(module: Any) -> str:
+    """Slug of the row's group/variant marker ("gruppe-a"); "" for rows without one."""
+    _base, variant, _is_exam = _split_course_variant(str(getattr(module, "modulname", "") or ""))
+    variant = (variant or "").strip()
+    if not variant or variant.upper() in ("STANDARD", "PRUEFUNG", "PRÜFUNG"):
+        return ""
+    return re.sub(r"[^A-Za-z0-9]+", "-", variant).strip("-").lower()
+
+
 def _uid_base(module: Any) -> str:
     """Build a stable, mostly-ASCII UID fragment (course code preferred over a raw counter)."""
     raw = (
@@ -151,17 +162,17 @@ _EXAM_SUFFIX_RE = re.compile(r"\s*/\s*PR(?:UE|U|Ü)FUNG\s*$", re.IGNORECASE)
 # guarantee for the source data, so every text says "should/could" and points
 # to the official places (lecture announcement, myZHAW).
 NOTE_EXAM_SLOT = (
-    "Hinweis: Zu dieser Pruefung gibt es mehrere Termine. Vermutlich hast du nur einen davon "
-    "(z. B. eine Einzelpruefung mit eigenem Zeitslot). Dein Slot sollte in der Vorlesung "
+    "Hinweis: Zu dieser Prüfung gibt es mehrere Termine. Vermutlich hast du nur einen davon "
+    "(z. B. eine Einzelprüfung mit eigenem Zeitfenster). Dein Zeitfenster sollte in der Vorlesung "
     "bekannt gegeben werden, sonst bitte in myZHAW nachschauen."
 )
 NOTE_GROUP_UNDECIDED = (
-    "Hinweis: Du hattest deine Gruppe noch nicht gewaehlt - dieser Termin koennte zu einer "
-    "anderen Gruppe gehoeren. Nach der Einteilung bitte neu exportieren."
+    "Hinweis: Du hattest deine Gruppe noch nicht gewählt - dieser Termin könnte zu einer "
+    "anderen Gruppe gehören. Nach der Einteilung bitte neu exportieren."
 )
 CALENDAR_DISCLAIMER = (
-    "Angaben ohne Gewaehr (inoffizielles Studierendenprojekt). Massgebend sind myZHAW und die "
-    "Ankuendigungen in der Vorlesung."
+    "Angaben ohne Gewähr (inoffizielles Studierendenprojekt). Massgebend sind myZHAW und die "
+    "Ankündigungen in der Vorlesung."
 )
 
 
@@ -200,7 +211,7 @@ def module_notes(
     return notes
 
 
-def _event_summary(module: Any, has_date: bool, slot_open: bool = False) -> str:
+def _event_summary(module: Any, has_date: bool, slot_open: bool = False, group_open: bool = False) -> str:
     """
     Keep the title short for narrow calendar-grid views. Only genuine
     exceptions (exam, missing date) get a visual marker - regular sessions
@@ -213,13 +224,15 @@ def _event_summary(module: Any, has_date: bool, slot_open: bool = False) -> str:
         # convention); drop it here since the marker below says the same.
         name = _EXAM_SUFFIX_RE.sub("", name) or name
     if is_exam and not has_date:
-        return f"⚠️ Pruefung (Datum unbekannt): {name}"
+        return f"⚠ Prüfung (Datum unbekannt): {name}"
     if is_exam and slot_open:
-        return f"⚠️ Pruefung (Slot offen): {name}"
+        return f"⚠ Prüfung (Zeitfenster offen): {name}"
     if is_exam:
-        return f"⚠️ Pruefung: {name}"
+        return f"⚠ Prüfung: {name}"
     if not has_date:
-        return f"❓ Kein Datum: {name}"
+        return f"⚠ Kein Datum: {name}"
+    if group_open:
+        return f"{name} (Gruppe offen)"
     return name
 
 
@@ -239,11 +252,11 @@ def _event_description(module: Any, has_date: bool, notes: Iterable[str] = ()) -
         start_time = getattr(module, "startzeit", None)
         end_time = getattr(module, "endzeit", None)
         lines.append(
-            "Hinweis: Fuer dieses Modul liegt in der Excelliste kein Datum vor. "
-            "Bitte Wochentag/Zeit unten manuell mit Eventoweb/myZHAW abgleichen."
+            "Hinweis: Für dieses Modul liegt in der Kursliste kein Datum vor. "
+            "Bitte Wochentag und Zeit mit myZHAW abgleichen."
         )
         if wochentag_label and start_time and end_time:
-            lines.append(f"Laut Excelliste: {wochentag_label}, {start_time.strftime('%H:%M')}-{end_time.strftime('%H:%M')}")
+            lines.append(f"Laut Kursliste: {wochentag_label}, {start_time.strftime('%H:%M')}-{end_time.strftime('%H:%M')}")
         lines.append("")
 
     dozierende = _clean_field(getattr(module, "dozierende", None))
@@ -271,7 +284,7 @@ def _event_description(module: Any, has_date: bool, notes: Iterable[str] = ()) -
     if attendance is not None:
         lines.append(f"Anwesenheitspflicht: {attendance}%")
     if ist_pruefung:
-        lines.append("Pruefung: Ja")
+        lines.append("Prüfung: Ja")
     if getattr(module, "ist_zusatzmodul", False):
         # A Passerelle student's supplementary-module sessions look
         # identical to their main-list sessions once exported into a
@@ -486,7 +499,8 @@ def generate_ics_download(
         title/description so it isn't mistaken for a confirmed time.
 
     Exams (`ist_pruefung`) are marked in the title, tagged with
-    CATEGORIES:PRUEFUNG and get two reminders (1 day + 2 hours before);
+    CATEGORIES:PRUEFUNG and (when their date is known) get two reminders
+    (1 day + 2 hours before);
     regular sessions get no VALARM so the calendar app's own default
     reminder applies instead of stacking notifications on top of it.
 
@@ -513,7 +527,7 @@ def generate_ics_download(
         "METHOD:PUBLISH",
         f"X-WR-CALNAME:{_escape_ics_text(calendar_name)}",
         "X-WR-TIMEZONE:Europe/Zurich",
-        f"X-WR-CALDESC:{_escape_ics_text('Persoenlicher Stundenplan-Export aus dem ZHAW MSc Psychology Planer. ' + CALENDAR_DISCLAIMER)}",
+        f"X-WR-CALDESC:{_escape_ics_text('Persönlicher Stundenplan-Export aus dem ZHAW MSc Psychology Planer. ' + CALENDAR_DISCLAIMER)}",
     ]
     lines = [_fold_ics_line(entry) for entry in header_lines]
 
@@ -533,13 +547,19 @@ def generate_ics_download(
 
         location = _clean_field(getattr(module, "raum", None)) or ""
         notes = module_notes(module, slot_keys, undecided)
-        summary = _event_summary(module, has_date, slot_open=NOTE_EXAM_SLOT in notes)
+        group_open = NOTE_GROUP_UNDECIDED in notes
+        summary = _event_summary(module, has_date, slot_open=NOTE_EXAM_SLOT in notes, group_open=group_open)
         description = _event_description(module, has_date, notes)
 
-        # Content-based UID (course + date + time) instead of a raw counter,
-        # so re-exporting the same selection updates existing calendar
-        # entries on re-import instead of creating duplicates.
+        # Content-based UID (course + date + time + group) instead of a raw
+        # counter or the order of the input: re-exporting the same session
+        # gives the same UID wherever it stands in the list, so a client that
+        # matches on UID updates the entry instead of duplicating it - and
+        # parallel groups at the same time never swap UIDs with each other.
         uid_key = f"{_uid_base(module)}-{(module_date or anchor_date).strftime('%Y%m%d')}-{start_time.strftime('%H%M')}"
+        group_slug = _group_slug(module)
+        if group_slug:
+            uid_key = f"{uid_key}-{group_slug}"
         occurrence = used_uids.get(uid_key, 0)
         used_uids[uid_key] = occurrence + 1
         uid = f"zhaw-{uid_key}{f'-{occurrence}' if occurrence else ''}@zhaw-planner"
@@ -553,7 +573,9 @@ def generate_ics_download(
                 [
                     f"DTSTART:{dt_start_utc.strftime('%Y%m%dT%H%M%SZ')}",
                     f"DTEND:{dt_end_utc.strftime('%Y%m%dT%H%M%SZ')}",
-                    "TRANSP:OPAQUE",
+                    # An undecided group's sessions are only "maybe": they
+                    # must not make the student look busy eight times over.
+                    "TRANSP:TRANSPARENT" if group_open else "TRANSP:OPAQUE",
                 ]
             )
         else:
@@ -576,13 +598,15 @@ def generate_ics_download(
         event_lines.extend(
             [
                 f"SUMMARY:{_escape_ics_text(summary)}",
-                f"LOCATION:{_escape_ics_text(location)}",
+                *([f"LOCATION:{_escape_ics_text(location)}"] if location else []),
                 f"DESCRIPTION:{_escape_ics_text(description)}",
                 f"CATEGORIES:{','.join(_escape_ics_text(c) for c in categories)}",
             ]
         )
 
-        if is_exam:
+        if is_exam and has_date:
+            # No reminders for an undated placeholder: they would fire
+            # relative to an invented all-day date.
             event_lines.append("PRIORITY:1")
             for trigger in ("-P1D", "-PT2H"):
                 event_lines.extend(
@@ -599,4 +623,5 @@ def generate_ics_download(
         lines.extend(_fold_ics_line(entry) for entry in event_lines)
 
     lines.append("END:VCALENDAR")
-    return "\r\n".join(lines).encode("utf-8")
+    # RFC 5545: every content line, the last one included, ends with CRLF.
+    return ("\r\n".join(lines) + "\r\n").encode("utf-8")
