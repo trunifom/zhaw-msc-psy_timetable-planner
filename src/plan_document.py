@@ -482,9 +482,16 @@ _REPLACEMENTS = {
 }
 
 
+# Tabs, line breaks and the Unicode line/paragraph separators become a space;
+# every other control character (NUL, BEL, ESC, C1) is dropped.
+_BLANKS_RE = re.compile("[\t\n\r\u2028\u2029]+")
+_CONTROLS_RE = re.compile("[\x00-\x1f\x7f-\x9f]")
+
+
 def _pdf_safe(text: Any) -> str:
     """Text the built-in PDF fonts can show: emoji dropped, arrows/ticks mapped, rest cp1252 or "?"."""
     out = str(text if text is not None else "")
+    out = _CONTROLS_RE.sub("", _BLANKS_RE.sub(" ", out))
     for old, new in _REPLACEMENTS.items():
         out = out.replace(old, new)
     out = "".join(ch for ch in out if ord(ch) <= 0xFFFF)  # emoji live outside the BMP

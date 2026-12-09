@@ -629,3 +629,9 @@ def test_a_week_band_never_ends_a_page_alone():
     for page in pdf["pages"]:
         lines = [l for l in page_texts(page) if l.strip() and not l.startswith(("Seite", "Stundenplan-Planer"))]
         assert not (lines and lines[-1].startswith("KW ")), f"orphaned band: {lines[-1]}"
+
+
+def test_pdf_safe_removes_control_characters_but_keeps_words_apart():
+    assert pdoc._pdf_safe("a\tb\r\nc\u2028d") == "a b c d"
+    assert pdoc._pdf_safe("Null\x00byte\x07 und \x1besc \x85") == "Nullbyte und esc "
+    assert pdoc._pdf_safe("Äöü é") == "Äöü é"
