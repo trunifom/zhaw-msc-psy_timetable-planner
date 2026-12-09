@@ -188,6 +188,40 @@ def test_exam_is_auto_inferred_from_pruefung_flag_column():
     assert m.ist_pruefung is True
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        # Real titles from the HS26/FS27 lists: sessions ABOUT exams, not exams.
+        "Prüfungseinsicht 1 (nicht bestandene Prüfungen)",
+        "Pruefungseinsicht 2 BSc & MSc (bestanden)",
+        "Fragestunde Prüfungen und Noten",
+        "Prüfungsvorbereitung Statistik",
+        "Besprechung der Prüfung",
+    ],
+)
+def test_sessions_about_exams_are_not_flagged_as_exams(title):
+    assert make_module(modulname=title).ist_pruefung is False
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Prüfung F1-1 Quantitative Methoden",
+        "Entwicklungspsychologie: PRÜFUNG",
+        "Statistik II / Prüfung",
+        "Zwischenprüfung Methoden",
+        "Modulprüfung Diagnostik",
+    ],
+)
+def test_real_exam_titles_stay_exams(title):
+    assert make_module(modulname=title).ist_pruefung is True
+
+
+def test_explicit_exam_flag_wins_over_the_title_exclusion():
+    # The source file itself says "Prüfung": the title heuristic must not override that.
+    assert make_module(modulname="Prüfungseinsicht", pruefung_flag="Prüfung").ist_pruefung is True
+
+
 # --- Attendance percentage parsing -----------------------------------------
 
 @pytest.mark.parametrize(
