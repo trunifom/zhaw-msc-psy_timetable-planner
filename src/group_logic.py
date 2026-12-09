@@ -141,18 +141,27 @@ def _undecided_group_courses(selected_modules: List[Any], all_modules: List[Any]
     return result
 
 
+# Variant part -> compact on-bar marker (see _short_code_with_group).
+_COMPACT_GROUP_MARKERS = (
+    (r"GRUPPE\s+(.+)", "{}"),
+    (r"HALBKLASSE\s+(\d+)", "HK{}"),
+    (r"TEILKLASSE\s+(\d+)", "TK{}"),
+    (r"DURCHF\w*\s+(\d+)", "D{}"),
+)
+
+
 def _short_code_with_group(module: Any) -> str:
     """On-bar text: the short course code, plus a compact group marker
     ("DIG1-2 A" for "Gruppe A", "DIG1-2 HK2" for "Halbklasse 2") so that
-    parallel groups of one course are distinguishable in the weekly chart."""
+    parallel groups of one course are distinguishable in the weekly chart.
+    Stacked markers ("Halbklasse 1 | Gruppe A") are all kept ("DIG1-2 HK1 A")."""
     code = _module_short_code(module)
-    variant = _module_variant(module)
-    if not variant:
-        return code
-    match = re.match(r"GRUPPE\s+(.+)", variant)
-    if match:
-        return f"{code} {match.group(1)}"
-    match = re.match(r"HALBKLASSE\s+(\d+)", variant)
-    if match:
-        return f"{code} HK{match.group(1)}"
-    return code
+    markers = []
+    for part in _module_variant(module).split(" | "):
+        part = part.strip()
+        for pattern, template in _COMPACT_GROUP_MARKERS:
+            match = re.match(pattern, part)
+            if match:
+                markers.append(template.format(match.group(1)))
+                break
+    return " ".join([code, *markers])
