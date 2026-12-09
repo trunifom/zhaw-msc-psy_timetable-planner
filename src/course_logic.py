@@ -832,3 +832,18 @@ def _modules_in_week(modules: List[Any], monday: date) -> list[Any]:
     (recurring, no date) are kept because they apply to every week."""
     sunday = monday + timedelta(days=6)
     return [m for m in modules if getattr(m, "datum", None) is None or monday <= m.datum <= sunday]
+
+
+def semester_label(first_date: date | None) -> str:
+    """
+    "FS27" / "HS26" for the semester that contains `first_date` (spring
+    semester: February-August, autumn semester: September-January, whose
+    January belongs to the autumn semester that started the year before);
+    "" without a date. Used for download file names.
+    """
+    if first_date is None:
+        return ""
+    if 2 <= first_date.month <= 8:
+        return f"FS{first_date.year % 100:02d}"
+    year = first_date.year - 1 if first_date.month == 1 else first_date.year
+    return f"HS{year % 100:02d}"

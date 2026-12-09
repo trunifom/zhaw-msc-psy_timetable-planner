@@ -46,6 +46,7 @@ import qrcode
 from i18n import get_text
 from language_state import translate_choice_state
 from course_logic import (
+    semester_label,
     BIG_MODULE_MIN_COMPONENTS,
     _COMMON_VARIANTS,
     _CONFLICT_MARKER_COLOR,
@@ -1547,9 +1548,8 @@ def build_plan_summary_for_selection(modules: List) -> Any:
     )
 
 
-def _render_export_overview(summary: Any) -> None:
-    """Compact recap of what will be exported: counts, then one small table per module."""
-    st.markdown(f"**{t('export.overview_heading')}**")
+def _render_export_counts(summary: Any) -> None:
+    """One line: how much is in the plan."""
     st.caption(
         t(
             "export.overview_counts",
@@ -1559,32 +1559,53 @@ def _render_export_overview(summary: Any) -> None:
             exams=len(summary.exams),
         )
     )
-    for module in summary.modules:
-        rows = []
-        for course in module.courses:
-            group = ", ".join(course.groups)
-            if course.group_open:
-                group = (group + " " if group else "") + t("export.group_open")
-            rows.append(
-                {
-                    t("export.col_course"): course.code,
-                    t("export.col_title"): course.title + (" 🎓" if course.zusatz else ""),
-                    t("export.col_group"): group or "–",
-                    t("export.col_sessions"): course.sessions,
-                    t("export.col_exams"): course.exams,
-                    t("export.col_period"): format_period(course.first_date, course.last_date) or "–",
-                }
-            )
-        st.markdown(f"{module.label}")
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
+def _render_export_details(summary: Any) -> None:
+    """Per module one small table of its courses (collapsed by default: the downloads come first)."""
+    with st.expander(t("export.details_heading"), expanded=False):
+        for module in summary.modules:
+            rows = []
+            for course in module.courses:
+                group = ", ".join(course.groups)
+                if course.group_open:
+                    group = (group + " " if group else "") + t("export.group_open")
+                rows.append(
+                    {
+                        t("export.col_course"): course.code,
+                        t("export.col_title"): course.title + (" 🎓" if course.zusatz else ""),
+                        t("export.col_group"): group or "–",
+                        t("export.col_sessions"): course.sessions,
+                        t("export.col_exams"): course.exams,
+                        t("export.col_period"): format_period(course.first_date, course.last_date) or "–",
+                    }
+                )
+            st.markdown(f"**{module.label}**")
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
+def _render_calendar_howto() -> None:
+    """How to import the ICS file; collapsed so it does not push the other downloads down."""
+    with st.expander(t("export.howto_title"), expanded=False):
+        steps = ["export.howto_outlook", "export.howto_google", "export.howto_apple"]
+        st.markdown("\n".join(f"- {t(key)}" for key in steps))
+        st.markdown(t("export.howto_new_calendar"))
+        st.markdown(t("export.howto_update"))
+
+
+def _export_file_stem(first_date: Optional[date]) -> str:
+    """Download file name without extension, e.g. "ZHAW_Stundenplan_FS27"."""
+    label = semester_label(first_date)
+    return f"ZHAW_Stundenplan_{label}" if label else "ZHAW_Stundenplan"
 
 
 def render_export_section(modules: List) -> None:
     """
-    Content of the "Export" tab: a recap of the chosen modules/courses, then
-    the downloads - calendar file (ICS, for Outlook and any other calendar
-    app) first, Excel second. Optionally (settings.SHOW_PLAN_DOCUMENT_EXPORT,
-    off by default) a printable PDF overview of the whole plan.
+    Content of the "Export" tab: one line with what is in the plan, what
+    still needs attention (or a "all set" line), then the downloads -
+    calendar file (ICS, for Outlook and any other calendar app) first, Excel
+    second; optionally (settings.SHOW_PLAN_DOCUMENT_EXPORT, off by default) a
+    printable PDF overview. The per-course recap is collapsed below.
 
     There is deliberately NO confirmation checkbox in front of the downloads
     (an earlier "Planung abgeschlossen" gate was removed on user request):
@@ -1631,57 +1652,69 @@ def render_export_section(modules: List) -> None:
                 else None
             )
 
-        _render_export_overview(summary)
+        _render_export_counts(summary)
 
         # Warnings first, THEN the downloads: a student who clicks straight
         # on the download button must already have seen them.
+        modules_without_date = sum(1 for m in modules if getattr(m, "datum", None) is None)
+        needs_attention = bool(undecided_courses or modules_without_date or summary.conflicts)
+        if summary.conflicts:
+            st.warning(t("export.conflicts_warning", count=len(summary.conflicts), tab=t("app.tab.conflicts")))
         if undecided_courses:
             st.warning(t("export.groups_undecided_warning", courses=", ".join(undecided_courses)))
-        modules_without_date = sum(1 for m in modules if getattr(m, "datum", None) is None)
         if modules_without_date:
             st.warning(t("export.ics_missing_dates", count=modules_without_date))
         if summary.slot_exam_courses:
             st.caption(t("export.exam_slots_note", courses=", ".join(summary.slot_exam_courses)))
+        if not needs_attention:
+            st.success(t("export.all_ready"))
 
         # 2. Downloads - calendar first: it is what most students want.
         st.markdown(f"**{t('export.downloads_heading')}**")
+        stem = _export_file_stem(semester_start)
         if ics_bytes is not None:
             st.download_button(
                 label=t("export.download_ics"),
                 data=ics_bytes,
-                file_name="ZHAW_Planner_Export.ics",
+                file_name=f"{stem}.ics",
                 mime="text/calendar",
                 help=t("export.download_ics_help"),
                 type="primary",
                 key="download_ics",
             )
-            st.caption(t("export.ics_import_hint"))
             st.caption(t("export.ics_summary", count=len(modules)))
+            _render_calendar_howto()
         else:
             st.error(t("export.error_format", format="ICS"))
         if excel_bytes is not None:
             st.download_button(
                 label=t("export.download_excel"),
                 data=excel_bytes,
-                file_name="ZHAW_Planner_Export.xlsx",
+                file_name=f"{stem}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 help=t("export.download_excel_help"),
                 key="download_excel",
             )
+            st.caption(t("export.downloads_note_excel"))
         else:
             st.error(t("export.error_format", format="Excel"))
         if pdf_bytes is not None:
             st.download_button(
                 label=t("export.download_pdf"),
                 data=pdf_bytes,
-                file_name="ZHAW_Planer_Uebersicht.pdf",
+                file_name=f"{stem}.pdf",
                 mime="application/pdf",
                 help=t("export.download_pdf_help"),
                 key="download_pdf",
             )
+            st.caption(t("export.downloads_note_pdf"))
         elif settings.SHOW_PLAN_DOCUMENT_EXPORT:
             st.error(t("export.error_format", format="PDF"))
-    except Exception as e:
+        if st.session_state.get("ui_language", "de") != "de":
+            st.caption(t("export.language_note"))
+
+        _render_export_details(summary)
+    except Exception:
         # Reaching here means even the recap could not be built - always
         # unexpected, so a full traceback is logged (not just the message).
         # The student only gets a generic message, never the exception text.

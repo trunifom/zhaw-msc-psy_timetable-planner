@@ -397,9 +397,11 @@ def test_export_tab_keeps_the_other_downloads_when_one_format_fails(monkeypatch)
     monkeypatch.setattr(app, "generate_excel_download", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     monkeypatch.setattr(app.st, "error", lambda msg, *a, **k: shown["error"].append(msg))
     monkeypatch.setattr(app.st, "download_button", lambda *a, **k: shown["download"].append(k.get("key")))
-    for name in ("subheader", "markdown", "caption", "warning", "dataframe", "metric", "write", "info"):
+    for name in ("subheader", "markdown", "caption", "warning", "success", "dataframe", "metric", "write", "info"):
         monkeypatch.setattr(app.st, name, lambda *a, **k: None)
-    monkeypatch.setattr(app, "_render_export_overview", lambda summary: None)
+    monkeypatch.setattr(app, "_render_export_counts", lambda summary: None)
+    monkeypatch.setattr(app, "_render_export_details", lambda summary: None)
+    monkeypatch.setattr(app, "_render_calendar_howto", lambda: None)
     monkeypatch.setattr(app.st, "spinner", lambda *a, **k: __import__("contextlib").nullcontext())
     app.render_export_section(semester(2027))
     assert shown["download"] == ["download_ics"]
