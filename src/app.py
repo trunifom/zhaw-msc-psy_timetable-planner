@@ -13,6 +13,8 @@ Architecture / role of this file:
       - data_loader.py  turns an uploaded dataframe into validated ZHAWModule objects
       - scheduler.py    provides find_time_conflicts() (pairwise overlap detection)
       - export.py       builds the Excel/ICS export payloads
+      - plan_document.py / pdf_writer.py   the PDF summary (layout / file writer)
+      - ui_theme.py     design tokens, chart palettes and the CSS
       - i18n.py         translation lookup used via the t()/c() helpers below
     Some analysis helpers below (e.g. the "_calculate_*"/"_absence_*" family)
     re-implement small pieces of overlap logic locally for UI-specific summaries
@@ -1404,8 +1406,8 @@ def _attendance_status_dataframe(modules: List[Any], settings: dict[str, Any]) -
         if raw_req is not None and totals[key][c("attendance_req_pct")] is None:
             try:
                 totals[key][c("attendance_req_pct")] = float(raw_req)
-            except Exception:
-                pass
+            except (TypeError, ValueError):
+                pass  # not a number: the requirement simply stays unknown
 
     rows = []
     for row in totals.values():

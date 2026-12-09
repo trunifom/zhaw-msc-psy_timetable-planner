@@ -723,7 +723,7 @@ def _sanitize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
             f"Failed to clean dataset: {str(e)}",
             i18n_key="upload.error_sanitization",
             error=str(e),
-        )
+        ) from e
 
 # ==========================================
 # 5. MAIN DATA LOADER LOGIC

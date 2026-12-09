@@ -232,7 +232,7 @@ class ZHAWModule(BaseModel):
                 try:
                     return datetime.strptime(v_clean, '%H:%M:%S').time()
                 except ValueError:
-                    raise ValueError(f"Invalid time format: '{v}'. Expected HH:MM.")
+                    raise ValueError(f"Invalid time format: '{v}'. Expected HH:MM.") from None
         
         raise ValueError("Time must be a string or datetime.time object.")
 
