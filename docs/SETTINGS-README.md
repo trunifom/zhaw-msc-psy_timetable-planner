@@ -230,18 +230,17 @@ Function-Empfehlung "Headline + Untertitel" für Diagramme (siehe
 **Wortlaut einfach anpassbar:** Die genaue Formulierung jeder Headline
 liegt NICHT in diesem Flag, sondern als normaler, übersetzbarer Text in
 `src/i18n.py` unter den Keys `dashboard.chart.*_headline` (je einer pro
-Sprache, z.B. `dashboard.chart.weekday_headline`,
-`dashboard.chart.overlap_headline`, `dashboard.chart.semester_headline`,
-`dashboard.chart.daily_load_headline`). Nur der WORTLAUT dort muss
+Sprache: `dashboard.chart.weekday_headline` und
+`dashboard.chart.semester_headline`). Nur der WORTLAUT dort muss
 angepasst werden, um den Text zu ändern - dieses Flag schaltet nur
 zwischen Label- und Headline-Stil um.
 
 **Code-Stelle:** `app._chart_section_title()` (die generische
-Umschalt-Logik) plus vier kleine, reine Helper-Funktionen, die je eine
+Umschalt-Logik) plus zwei kleine, reine Helper-Funktionen, die je eine
 Headline aus den aktuellen Daten berechnen:
-`_weekday_distribution_headline()`, `_overlap_headline()`,
-`_semester_timeline_headline()`, `_daily_load_headline()`. Aufgerufen aus
-`render_dashboard()` an den vier `st.markdown(...)`-Überschriften-Stellen.
+`_weekday_distribution_headline()` und `_semester_timeline_headline()`.
+Aufgerufen aus `render_dashboard()` an den beiden
+`st.markdown(...)`-Überschriften-Stellen.
 
 **Tests:** `tests/test_app_helpers.py` - `test_chart_section_title_*` (die
 Umschalt-Logik selbst) sowie je 2 Tests pro Headline-Helper (korrekte

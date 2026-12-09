@@ -5,6 +5,7 @@ docs/i18n-README.md for the authoring conventions these tests enforce.
 """
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -186,3 +187,47 @@ def test_help_popover_texts_are_short_and_structured(lang, key):
     text = TEXTS[lang][key]
     assert len(text.split()) <= 90, f"{lang}/{key} is a wall of text"
     assert "\n\n" in text, f"{lang}/{key} has no paragraph/list structure"
+
+
+# ---------------------------------------------------------------- hygiene (2026-12 audit)
+
+I18N_PY_PATH = APP_PY_PATH.parent / "i18n.py"
+# Keys that are assembled at run time (f"weekday.{day}") and so never appear as a literal.
+DYNAMIC_PREFIXES = ("col.", "weekday.", "attendance.status.")
+
+
+def _language_blocks() -> list[ast.Dict]:
+    tree = ast.parse(I18N_PY_PATH.read_text(encoding="utf-8"))
+    blocks = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Dict) and sum(isinstance(k, ast.Constant) for k in node.keys) > 20
+    ]
+    return sorted(blocks, key=lambda node: node.lineno)
+
+
+def test_no_key_is_defined_twice_in_a_language_block():
+    # In a dict literal the last duplicate silently wins, so a stale copy of a
+    # key (or a pasted block) can override the intended text without any error.
+    blocks = _language_blocks()
+    assert len(blocks) == len(LANGUAGES)
+    for lang, block in zip(LANGUAGES, blocks):
+        seen: dict[str, int] = {}
+        for key in block.keys:
+            assert key.value not in seen, f"{lang}: {key.value!r} defined at lines {seen[key.value]} and {key.lineno}"
+            seen[key.value] = key.lineno
+
+
+def test_every_defined_key_is_used_somewhere():
+    # Dead texts cost translation effort in three languages and hide which
+    # wording is actually on screen. A key counts as used when its full name
+    # appears as a quoted string in any source or test file.
+    quoted = re.compile(r"""['"]([A-Za-z_]+(?:\.[A-Za-z0-9_]+)+)['"]""")
+    used: set[str] = set()
+    root = APP_PY_PATH.parent.parent
+    for folder in ("src", "tests", "scripts"):
+        for path in (root / folder).glob("*.py"):
+            if path != I18N_PY_PATH:
+                used.update(quoted.findall(path.read_text(encoding="utf-8", errors="ignore")))
+    unused = sorted(k for k in TEXTS["de"] if k not in used and not k.startswith(DYNAMIC_PREFIXES))
+    assert not unused, f"unused i18n keys (delete them from all languages): {unused}"
