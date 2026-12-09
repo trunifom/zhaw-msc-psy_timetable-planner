@@ -728,6 +728,26 @@ def _sanitize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 # ==========================================
 # 5. MAIN DATA LOADER LOGIC
 # ==========================================
+def _align_weekday_with_date(module: ZHAWModule) -> bool:
+    """
+    Make the weekday agree with the date and report whether it had to change.
+
+    Real lists contain rows whose "Tag" column contradicts their date (MSc
+    HS26: a colloquium on two Tuesdays labelled "Donnerstag"). The calendar
+    export and the conflict search work with the date, the weekday filters
+    and absence rules with the weekday - left alone, the same session would
+    be a Tuesday in one place and a Thursday in another. The date is the more
+    specific statement, so it wins.
+    """
+    if module.datum is None:
+        return False
+    expected = list(Weekday)[module.datum.weekday()]
+    if module.wochentag == expected:
+        return False
+    module.wochentag = expected
+    return True
+
+
 def load_schedule_from_dataframe(
     raw_df: pd.DataFrame,
     ist_zusatzmodul: bool = False,
@@ -879,6 +899,7 @@ def load_schedule_from_dataframe(
     # 6. Object Mapping (DataFrame -> List[Pydantic Models])
     processed_modules: List[ZHAWModule] = []
     validation_errors = 0
+    weekday_corrected = 0
     suppressed_validation_logs = 0
     validation_log_limit = 20
 
@@ -940,9 +961,16 @@ def load_schedule_from_dataframe(
     if suppressed_validation_logs:
         logger.warning(f"Suppressed {suppressed_validation_logs} additional row validation warnings.")
 
+    for module_obj in processed_modules:
+        if _align_weekday_with_date(module_obj):
+            weekday_corrected += 1
+    if weekday_corrected:
+        logger.warning(f"{weekday_corrected} row(s): weekday did not match the date, the date was used.")
+
     logger.info(f"Successfully loaded {len(processed_modules)} modules. Failed rows: {validation_errors}")
     if stats is not None:
         stats["dropped_rows"] = validation_errors
+        stats["weekday_corrected"] = weekday_corrected
     
     if len(processed_modules) == 0 and len(df) > 0:
         # If all rows failed validation, throw an error to the UI

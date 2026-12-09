@@ -1536,6 +1536,9 @@ def _warn_if_rows_dropped(stats: dict) -> None:
     duplicates = int(stats.get("duplicate_rows", 0) or 0)
     if duplicates:
         st.caption(t("upload.duplicates_removed", count=duplicates))
+    corrected = int(stats.get("weekday_corrected", 0) or 0)
+    if corrected:
+        st.caption(t("upload.weekday_corrected", count=corrected))
 
 
 def _warn_if_dates_missing(modules: List) -> None:

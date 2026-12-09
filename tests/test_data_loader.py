@@ -189,8 +189,16 @@ def test_mixed_date_formats_in_the_same_file_both_parse(edge_case_modules):
 
 
 def test_english_weekday_alias_is_recognized(edge_case_modules):
+    # The fixture row says "tue" but its date (2026-09-17) is a Thursday: the
+    # alias is understood, and then the date wins (see _align_weekday_with_date).
     beta = next(m for m in edge_case_modules if m.modulname == "Testkurs Beta")
-    assert beta.wochentag.value == "dienstag"  # "tue" -> Tuesday -> dienstag
+    assert beta.datum.weekday() == 3
+    assert beta.wochentag.value == "donnerstag"
+    # The alias itself is checked without a date to contradict it:
+    from models import ZHAWModule
+
+    alias_only = ZHAWModule(modulname="Alias", wochentag="tue", startzeit="08:00", endzeit="09:00", ects=1)
+    assert alias_only.wochentag.value == "dienstag"
 
 
 def test_blank_date_cell_in_a_real_csv_row_is_kept_without_a_date(edge_case_modules):
@@ -340,6 +348,23 @@ def test_exact_duplicate_rows_are_imported_once_and_reported():
     modules = load_schedule_from_dataframe(_fs27_like_frame([row, list(row), other]), stats=stats)
     assert len(modules) == 2
     assert stats["duplicate_rows"] == 1
+
+
+def test_weekday_that_contradicts_the_date_is_replaced_by_the_date_and_reported():
+    # 2027-04-14 is a Wednesday; the source says "Do" (real case: HS26 colloquium).
+    wrong = ["MSc", None, "Müller", "Do", "2027-04-14", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung", None, "Wahlpflichtmodul"]
+    right = ["MSc", None, "Müller", "Mi", "2027-04-21", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung", None, "Wahlpflichtmodul"]
+    stats: dict = {}
+    modules = load_schedule_from_dataframe(_fs27_like_frame([wrong, right]), stats=stats)
+    assert [m.wochentag.value for m in modules] == ["mittwoch", "mittwoch"]
+    assert stats["weekday_corrected"] == 1
+
+
+def test_consistent_weekdays_are_not_reported_as_corrected():
+    right = ["MSc", None, "Müller", "Mi", "2027-04-21", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung", None, "Wahlpflichtmodul"]
+    stats: dict = {}
+    load_schedule_from_dataframe(_fs27_like_frame([right]), stats=stats)
+    assert stats["weekday_corrected"] == 0
 
 
 def test_parallel_offering_with_other_lecturer_is_not_a_duplicate():
