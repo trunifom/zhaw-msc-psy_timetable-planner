@@ -4166,73 +4166,8 @@ def _hidden_selected_count(all_modules: List[Any], filtered: List[Any], selectio
     )
 
 
-def render_guided_planning(all_modules: List[Any]) -> List[Any]:
-    """
-    Guided, German-first course planning assistant with dynamic questions.
-    This is the main interactive tab where a student narrows the full
-    uploaded schedule (`all_modules`) down to their actual course selection.
-    Returns the final selected module list, which the caller also stores in
-    st.session_state.selected_modules (this function has that side effect
-    itself, right before returning) so it drives the other tabs (dashboard,
-    timetable, conflicts, export) on subsequent reruns.
-
-    Overall flow (rendered top-to-bottom; only Schritt 1/2/3 are numbered
-    in the UI - see the "guided.step*" i18n keys - the selection-mode
-    widgets and the module component/status sections in between are
-    unnumbered subsections of Schritt 2, not separate numbered steps):
-      Schritt 1 - Absence rules: three yes/no questions (period / individual
-        dates / recurring blocked weekdays) that populate the
-        st.session_state.absence_* keys read by _absence_settings()
-        elsewhere. These rules don't filter what's selectable here; they
-        drive the absence-risk warnings shown in the dashboard/conflicts
-        tabs and the blocked-day overlay in the timetable chart.
-      Schritt 2 - Search/filter widgets: free-text and structured filters
-        (Modul-Nr, Kurs-Nr, keyword, module type, weekday, lecturer) that
-        narrow `all_modules` down to a working set `filtered` before any
-        selection UI is shown - this keeps large catalogs manageable.
-        Immediately below the filters, the student picks one of three
-        granularities for making their selection (radio "selection_mode"):
-          - "module" mode: select whole modules (grouped by Modul-Nr /
-            base title via _module_group_key), then, per selected module,
-            resolve mandatory vs. choice course components (see the
-            variant-family logic below - this is the most complex path).
-            A single-variant ("mandatory") component additionally gets its
-            own include/exclude checkbox, so a module listing several
-            differently-named, individually optional components (e.g.
-            "A11-1 Sucht"/"A11-4 Onlineberatung", where only some are
-            actually required - not a "/Gruppe A"-style either/or choice)
-            can have the unneeded ones excluded without deselecting the
-            whole module (see excluded_module_components). Two unnumbered
-            subsections follow only in this mode: a
-            per-module component breakdown expander
-            ("module_components_heading"), then a status table
-            summarizing completeness (any open mandatory choices?) and
-            conflicts per module ("module_status_heading").
-          - "course" mode: select whole base courses (grouped by
-            _split_course_variant's base title), including all their
-            variants at once - coarser-grained than "module" mode.
-          - "row" mode: select individual schedule rows directly via a
-            checkbox data_editor - the finest-grained, most manual option.
-      Schritt 3 - Timetable preview: a read-only weekly/semester overview
-        (_render_semester_preview_grid()) showing the student's current
-        selection in color against every other offered course in light
-        grey, so they can sanity-check the shape of their plan before
-        moving on to the dashboard/conflicts/export tabs.
-
-    Because Streamlit reruns this whole function on every widget
-    interaction, all cross-rerun choices (selected keys, filter values) are
-    read from / written back to st.session_state via widget `key=` bindings
-    or explicit session_state assignments, so the UI stays consistent across
-    reruns rather than resetting.
-    """
-    st.subheader(t("guided.subheader"))
-
-    if not all_modules:
-        st.info(t("guided.no_data"))
-        return []
-
-    st.markdown(t("guided.intro"))
-
+def _render_guided_absence_step(all_modules: List[Any]) -> None:
+    """Step 1 card of the guided planning: blocked weekdays, absence period and single absent dates."""
     semester_start, semester_end = _semester_date_bounds(all_modules)
     absence_period_valid = True
 
@@ -4444,6 +4379,740 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
 
         st.session_state.absence_dates_enabled = has_absent_dates == t("guided.yes")
         st.session_state.absence_dates_values = absent_dates
+
+
+def _render_module_selection(
+    all_modules: List[Any],
+    filtered_with_ids: List[Tuple[int, Any]],
+    include_exams: bool,
+    guided_step2_card: Any,
+) -> List[Any]:
+    """Selection mode "module": module table plus per-module component choices. Returns the selected rows.
+
+    `guided_step2_card` is exited here before `st.rerun()` from the remove button (see below).
+    """
+    # "module" mode, part A: build one row per module-group (see
+    # _module_group_key - prefers Modul-Nr, falls back to base title) in
+    # a checkbox table, so the student first picks *which modules*
+    # they're taking before drilling into per-component variant choices
+    # further below.
+    #
+    # Two groupings are built here on purpose: `grouped_modules` (table
+    # rows, filtered subset only - what the student currently sees and
+    # can click) and `grouped_modules_all` (every module, unfiltered -
+    # used below to resolve the FULL set of rows for an already-selected
+    # module even while a filter currently hides it). Without the
+    # second one, narrowing a filter (typing a search term, ticking a
+    # weekday) would silently drop any previously selected module that
+    # the new filter no longer shows, because the selection used to be
+    # rebuilt purely from the filtered table every rerun - a real,
+    # reported bug ("Filterwahl führt zur Löschung").
+    grouped_modules: dict[str, list[Any]] = {}
+    for _, module in filtered_with_ids:
+        key = _module_group_key(module)
+        grouped_modules.setdefault(key, []).append(module)
+
+    grouped_modules_all: dict[str, list[Any]] = {}
+    for module in all_modules:
+        key = _module_group_key(module)
+        grouped_modules_all.setdefault(key, []).append(module)
+
+    module_version, module_forced_selection = _select_all_controls("module_selector", sorted(grouped_modules.keys()))
+
+    module_rows = []
+    module_row_keys: list[str] = []
+    for key, items in sorted(grouped_modules.items(), key=lambda pair: _module_group_display(pair[0], pair[1]).lower()):
+        courses = sorted({str(getattr(m, "kurs_nr", "") or "") for m in items if getattr(m, "kurs_nr", None)})
+        exam_count = sum(1 for m in items if getattr(m, "ist_pruefung", False))
+        dates = sorted({m.datum for m in items if getattr(m, "datum", None) is not None})
+        first_date = dates[0].strftime("%Y-%m-%d") if dates else ""
+        last_date = dates[-1].strftime("%Y-%m-%d") if dates else ""
+        date_range = f"{first_date} - {last_date}" if first_date and last_date else ""
+        label = _module_group_display(key, items)
+        # No 🎓 prefix here anymore (used to be the data_editor-compatible
+        # substitute for row coloring, see _style_source_rows) - the
+        # "Quelle" column below is now always filled with an unambiguous
+        # "BSc"/"MSc" value, so a second marker on this column was
+        # reported as confusing/redundant rather than helpful.
+        module_rows.append(
+            {
+                c("module_group"): label,
+                c("module_key"): key,
+                c("courses"): len(courses),
+                # Codes of ALL courses of the module: a module row used to
+                # look like it IS its first course ("A11 - A11-1 ..."), so
+                # testers believed A11-2 ... A11-7 were missing.
+                c("course_list"): ", ".join(courses) or "–",
+                c("rows"): len(items),
+                c("exam_dates"): exam_count,
+                c("period"): date_range,
+                # A module group is expected to come from exactly one
+                # source list (main vs. Zusatzmodule) - real ZHAW
+                # Bachelor/Master Modul-Nr namespaces were verified to
+                # not collide (zero overlap across the full real BSc/MSc
+                # catalogs) - so the first row's flag represents the
+                # whole group.
+                c("source"): _zusatzmodul_marker(items[0]),
+            }
+        )
+        module_row_keys.append(key)
+
+    st.caption(t("guided.module_table_hint"))
+    module_df = pd.DataFrame(module_rows)
+    module_desired_keys = (
+        set(module_forced_selection)
+        if module_forced_selection is not None
+        else set(st.session_state.get("selected_module_keys", []))
+    )
+    show_source_column = bool(st.session_state.get("processed_modules_zusatz"))
+    checked_now = _dataframe_row_selection(
+        module_df,
+        module_row_keys,
+        module_desired_keys,
+        df_key=f"module_group_selector_df_{module_version}",
+        hide_index=True,
+        width="stretch",
+        # "Modul-Key" is an internal identifier (e.g. "BASIS::einfül...")
+        # and "Quelle" is always "MSc" without a Zusatz upload - both
+        # only add noise for a student.
+        column_order=[
+            column
+            for column in module_df.columns
+            if column != c("module_key") and (show_source_column or column != c("source"))
+        ],
+    )
+
+    # Merge rather than overwrite: a key that isn't currently visible in
+    # this table (filtered out) keeps whatever selection state it had
+    # before - only the keys actually shown just now are authoritative
+    # from `checked_now`. See the comment at `grouped_modules_all`
+    # above for why this matters.
+    selected_keys_prev_all = set(st.session_state.get("selected_module_keys", []))
+    selected_keys = (selected_keys_prev_all - set(grouped_modules.keys())) | checked_now
+    st.session_state.selected_module_keys = sorted(selected_keys)
+
+    selected_modules = []
+    selected_by_module_key: dict[str, list[Any]] = {}
+    module_status_rows = []
+
+    st.markdown(t("guided.module_components_heading"))
+
+    # "module" mode, part B: for every module the student checked above,
+    # resolve its internal structure into "mandatory" vs. "choice"
+    # course components:
+    #   - Exams are pulled out separately (exam_items) and only added
+    #     back in if the "include_exams" checkbox is on - they're never
+    #     part of the mandatory/choice resolution below.
+    #   - The remaining (non-exam) rows are grouped into "families" by
+    #     _module_course_family_key() - roughly "one lecture", "one
+    #     seminar", etc. within the module.
+    #   - Within each family, rows are further grouped by
+    #     _module_variant_label() (the "/Gruppe A" style suffix parsed
+    #     by _split_course_variant). If a family has exactly ONE
+    #     distinct variant label, there is nothing to choose - it's
+    #     auto-included as "mandatory" (this also covers the common case
+    #     of a component with no group/run suffix at all, which
+    #     normalizes to the single label "STANDARD"). If a family has
+    #     TWO OR MORE distinct variant labels (e.g. "GRUPPE A" vs.
+    #     "GRUPPE B"), that's genuinely a choice the student must make -
+    #     these are mutually exclusive alternative deliveries of the
+    #     same component, not separate things to attend simultaneously -
+    #     so a selectbox is rendered and nothing is added until the
+    #     student actively picks one ("not selected" leaves it as an
+    #     open_choices count, surfaced in the step-5 status table below).
+    # Resolved from `grouped_modules_all` (every module, not the
+    # currently filtered/visible subset) so a module that's selected but
+    # momentarily hidden by a filter still gets its full set of rows
+    # resolved into `selected_modules` below - see the comment at
+    # `grouped_modules_all`'s definition above.
+    #
+    # excluded_components tracks which single-variant ("mandatory")
+    # family components the student has opted OUT of (see the checkbox
+    # inside the loop below) - initialized once here from session_state
+    # and mutated in place across every module this loop iterates over,
+    # then written back once after the loop so one module's checkbox
+    # click can't accidentally clobber another module's exclusions
+    # within the same rerun.
+    excluded_components = set(st.session_state.get("excluded_module_components", []))
+    # Modules whose "start unchecked" default was already applied. Only
+    # modules that are still selected are remembered, so deselecting and
+    # re-selecting a module starts from the default again.
+    defaults_applied = set(st.session_state.get("module_defaults_applied", [])) & selected_keys
+    for key, items in sorted(grouped_modules_all.items(), key=lambda pair: _module_group_display(pair[0], pair[1]).lower()):
+        if key not in selected_keys:
+            continue
+
+        label = _module_group_display(key, items)
+        non_exam_items = [m for m in items if not _is_exam_row(m)]
+        exam_items = [m for m in items if _is_exam_row(m)]
+
+        families: dict[str, list[Any]] = {}
+        for module in non_exam_items:
+            fam_key = _module_course_family_key(module)
+            families.setdefault(fam_key, []).append(module)
+
+        starts_empty = _starts_without_components(len(families))
+        if key not in defaults_applied:
+            defaults_applied.add(key)
+            if starts_empty:
+                excluded_components.update(f"{key}::{fam_key}" for fam_key in families)
+
+        module_selected = []
+        open_choices = 0
+        ambiguous_parallel_components: list[str] = []
+        undecided_group_components: list[str] = []
+
+        # Remove-this-module button sits right next to its own expander
+        # (not in a separate, unrelated "Deine aktuelle Auswahl" list
+        # further down, as an earlier version did) - reported as
+        # confusing precisely because it was disconnected from the
+        # module it would remove. Clicking it must take effect
+        # immediately without the module's own now-stale expander
+        # content rendering below it in the same pass, which needs
+        # `guided_step2_card` cleanly exited before `st.rerun()` - see
+        # _render_selected_items_removal()'s docstring for the full
+        # story of why an `st.rerun()` from inside a still-open,
+        # manually-managed card() corrupts the next render (the exact
+        # bug this reuses the fix for, just triggered from a different,
+        # deeper call site this time).
+        expander_col, remove_col = st.columns([8, 1])
+        with remove_col:
+            st.write("")  # vertical spacer so the button aligns with the expander header, not its own top
+            if st.button(
+                "✕",
+                key=f"remove_module_{key}",
+                help=t("guided.remove_selection_help"),
+            ):
+                remaining = set(st.session_state.get("selected_module_keys", [])) - {key}
+                st.session_state.selected_module_keys = sorted(remaining)
+                # Also drop any per-component exclusions recorded for
+                # THIS module (keys are namespaced "<module key>::
+                # <family key>", see excluded_components above) - they'd
+                # otherwise sit around unused until the exact same
+                # module/family-key combination is selected again, which
+                # is harmless but needless clutter.
+                remaining_exclusions = {
+                    k for k in st.session_state.get("excluded_module_components", [])
+                    if not k.startswith(f"{key}::")
+                }
+                st.session_state.excluded_module_components = sorted(remaining_exclusions)
+                guided_step2_card.__exit__(None, None, None)
+                st.rerun()
+
+        with expander_col, st.expander(t("guided.module_components_expander", module=label), expanded=starts_empty):
+            # One uniform pattern for EVERY component (pilot feedback:
+            # A11-1/-2 showed a group multiselect while A11-3/-4 showed a
+            # checkbox - same concept, two different widgets, chosen only
+            # by how the source data happens to be structured): each
+            # component gets the same "include" checkbox; if it ALSO has
+            # several groups, the group choice appears underneath as a
+            # refinement, not as a replacement.
+            st.caption(
+                t("guided.components_intro_pick" if starts_empty else "guided.components_intro", count=len(families))
+            )
+            fam_state: dict[str, tuple[bool, dict[str, list[str]]]] = {}
+            fam_dims = {fk: _component_group_dimensions(fi) for fk, fi in families.items()}
+            # Components that need a decision first, then the mandatory
+            # ones: the student works through a short "to decide" list
+            # instead of scanning every component for a group field.
+            ordered_families = sorted(families.items(), key=lambda pair: (not fam_dims[pair[0]], pair[0]))
+            n_choice = sum(1 for d in fam_dims.values() if d)
+            last_section = None
+            for fam_key, fam_items in ordered_families:
+                exclusion_key = f"{key}::{fam_key}"
+                dims = fam_dims[fam_key]
+                section = "choice" if dims else "mandatory"
+                if section != last_section and n_choice and n_choice < len(families):
+                    st.markdown(
+                        t("guided.components_choose_heading", count=n_choice)
+                        if dims
+                        else t(
+                            "guided.components_plain_heading" if starts_empty else "guided.components_mandatory_heading",
+                            count=len(families) - n_choice,
+                        )
+                    )
+                last_section = section
+                # Default is included (opt-out, not opt-in): the common
+                # case of a module with one lecture/seminar component
+                # keeps working with zero extra clicks. Exclusions are
+                # tracked per (module key, family key) in
+                # excluded_module_components so they persist across
+                # reruns and don't collide across modules.
+                is_included = st.checkbox(
+                    t("guided.include_component_checkbox_named", family=_component_display_label(fam_key, fam_items)),
+                    value=exclusion_key not in excluded_components,
+                    key=f"include_component_{exclusion_key}",
+                    help=t("guided.include_component_help"),
+                )
+                if is_included:
+                    excluded_components.discard(exclusion_key)
+                else:
+                    excluded_components.add(exclusion_key)
+
+                # One selector per KIND of choice (Gruppe, Halbklasse,
+                # Durchführung ...): A11-4 has Halbklasse AND a
+                # Supervisionsgruppe, EF12-1 a Durchführung AND a Gruppe
+                # inside it - merging them into one list made no sense.
+                # Rows without a group part (and "Ganzklasse") are common
+                # to everybody and never filtered.
+                chosen_by_dim: dict[str, list[str]] = {}
+                if dims:
+                    # Status badge sits above the choice but is only known
+                    # after the widgets ran: placeholder filled below.
+                    status_slot = st.empty()
+                    # 2+ values: the student may or may not know their
+                    # group yet - so ALL start selected and the student
+                    # narrows down once they know theirs. Sessions of
+                    # the same course never count as conflicts with each
+                    # other (see scheduler.find_time_conflicts), only
+                    # against OTHER courses. Rendered (disabled) even
+                    # while the component is excluded: a widget that is
+                    # not rendered loses its stored value, which would
+                    # silently reset a group choice the moment the
+                    # student re-includes it.
+                    _indent, group_col = st.columns([1, 14])
+                    with group_col:
+                        for dim, dim_values in dims.items():
+                            dim_label_key = {
+                                "HALBKLASSE": "guided.variant_select_label_halbklasse",
+                                "TEILKLASSE": "guided.variant_select_label_teilklasse",
+                                "DURCHFÜHRUNG": "guided.variant_select_label_durchfuehrung",
+                            }.get(dim, "guided.variant_select_label")
+                            # Pills instead of a multiselect: all options
+                            # visible at once, one tap each, no chip
+                            # overflow with 8 groups. Nothing tapped =
+                            # "group not known yet" = ALL groups stay in
+                            # (same state as the former "all preselected"),
+                            # so tapping ONE pill is all it takes to choose.
+                            picked = list(
+                                st.pills(
+                                    t(dim_label_key),
+                                    options=dim_values,
+                                    selection_mode="multi",
+                                    default=None,
+                                    format_func=_variant_display_name,
+                                    # single kind: key unchanged from before
+                                    key=f"variant_multi::{key}::{fam_key}" + ("" if len(dims) == 1 else f"::{dim}"),
+                                    help=t(
+                                        {
+                                            "HALBKLASSE": "guided.variant_help_halbklasse",
+                                            "TEILKLASSE": "guided.variant_help_teilklasse",
+                                            "DURCHFÜHRUNG": "guided.variant_help_durchfuehrung",
+                                        }.get(dim, "guided.variant_select_help")
+                                    ),
+                                    disabled=not is_included,
+                                )
+                                or []
+                            )
+                            chosen_by_dim[dim] = picked or list(dim_values)
+                    status_slot.markdown(_component_status_badge(dims, chosen_by_dim, is_included))
+                fam_state[fam_key] = (is_included, chosen_by_dim)
+
+                component_rows = _component_selected_rows(fam_items, is_included, chosen_by_dim)
+                module_selected.extend(component_rows)
+
+                if is_included and not dims and _has_undistinguished_parallel_offerings(fam_items):
+                    # Several genuinely parallel offerings (e.g. half-
+                    # classes) that the source data only tells apart by
+                    # lecturer, not by a "/Gruppe A" title suffix - we
+                    # can't know which one the student is in, so this is
+                    # only flagged, not changed.
+                    ambiguous_parallel_components.append(fam_key)
+                if is_included and dims:
+                    if any(not chosen_by_dim[dim] for dim in dims):
+                        open_choices += 1
+                    elif any(len(chosen_by_dim[dim]) == len(values) for dim, values in dims.items()):
+                        undecided_group_components.append(fam_key)
+                elif not is_included and not dims:
+                    st.markdown(_component_status_badge({}, {}, False))
+
+            selected_exam_rows: list[Any] = []
+            if include_exams:
+                # An exam follows its course: dropped when the course is
+                # excluded or the exam belongs to a group the student did
+                # not pick (FS27 EF11-1: "Durchführung 1 / Prüfung").
+                for exam_row in exam_items:
+                    included, chosen_for_exam = fam_state.get(_module_course_family_key(exam_row), (True, {}))
+                    if _component_selected_rows([exam_row], included, chosen_for_exam):
+                        module_selected.append(exam_row)
+                        selected_exam_rows.append(exam_row)
+
+            if not any(included for included, _ in fam_state.values()):
+                # Nothing attended yet: say so right where the decision is
+                # made, and keep the module "open" in the status table.
+                open_choices += 1
+                st.warning(t("guided.no_component_selected"))
+
+            st.caption(
+                t(
+                    "guided.module_caption",
+                    exams=len(selected_exam_rows) if include_exams else len(exam_items),
+                    open=len(set(undecided_group_components)),
+                )
+            )
+            multi_slot_exams = _multi_slot_exam_courses(selected_exam_rows)
+            if include_exams and multi_slot_exams:
+                st.caption(t("guided.exam_slots_hint", courses=", ".join(multi_slot_exams)))
+            if undecided_group_components:
+                st.caption(
+                    t(
+                        "guided.groups_undecided_hint",
+                        components=", ".join(sorted(set(undecided_group_components))),
+                    )
+                )
+            if ambiguous_parallel_components:
+                st.caption(
+                    "⚠ " + t(
+                        "guided.parallel_groups_hint",
+                        components=", ".join(sorted(set(ambiguous_parallel_components))),
+                    )
+                )
+
+        selected_by_module_key[key] = module_selected
+        selected_modules.extend(module_selected)
+        module_status_rows.append(
+            {
+                c("module_group"): label,
+                c("open_choice_components"): open_choices,
+                c("selected_rows"): len(module_selected),
+                c("status"): t("guided.status.incomplete") if open_choices > 0 else t("guided.status.complete"),
+            }
+        )
+
+    # Persist every include/exclude checkbox click from the loop above in
+    # one write, after the loop - see the comment where excluded_
+    # components was initialized for why this is done once here rather
+    # than inside the loop.
+    st.session_state.excluded_module_components = sorted(excluded_components)
+    st.session_state.module_defaults_applied = sorted(defaults_applied)
+
+    # Deduplicate selected modules by object identity. A single row can
+    # end up added to `selected_modules` more than once here because the
+    # per-module loop above extends it once per module-group iteration -
+    # if the same underlying row object were ever reachable from two
+    # different module groups (e.g. an edge case in the grouping), this
+    # collapses it back to one entry. seen_ids uses id() rather than
+    # value equality for the same reason as elsewhere in this function
+    # (see the "modules_with_id" comment above): value-equal-but-
+    # distinct rows must NOT be collapsed into each other.
+    unique_selected = []
+    seen_ids = set()
+    for module in selected_modules:
+        mid = id(module)
+        if mid in seen_ids:
+            continue
+        seen_ids.add(mid)
+        unique_selected.append(module)
+    selected_modules = unique_selected
+
+    # Enrich module status with conflict information: run the real
+    # scheduler.find_time_conflicts() over the final selection (not the
+    # local _calculate_* overlap helpers - this reuses the same
+    # conflict definition the Conflicts tab uses) and back-annotate each
+    # module's status row with how many of ITS OWN selected rows
+    # participate in at least one conflict. matching_key re-derives
+    # which grouped_modules_all key a status row belongs to by comparing
+    # display labels (module_status_rows only stored the display label,
+    # not the key itself, when it was built above) so we can look up
+    # that module's selected rows in selected_by_module_key. Uses
+    # `grouped_modules_all`, not the filtered `grouped_modules`, since a
+    # selected-but-currently-filtered-out module still has a status row
+    # here (see the comment at `grouped_modules_all`'s definition).
+    selected_conflicts = find_time_conflicts(selected_modules)
+    conflict_module_ids = {id(left) for left, _ in selected_conflicts} | {id(right) for _, right in selected_conflicts}
+    for row in module_status_rows:
+        matching_key = None
+        for key, items in grouped_modules_all.items():
+            if _module_group_display(key, items) == row[c("module_group")]:
+                matching_key = key
+                break
+        module_conflicts = 0
+        if matching_key is not None:
+            module_conflicts = sum(1 for m in selected_by_module_key.get(matching_key, []) if id(m) in conflict_module_ids)
+
+        row[c("conflict_rows")] = module_conflicts
+        if module_conflicts > 0 and row[c("status")] == t("guided.status.complete"):
+            row[c("status")] = t("guided.status.complete_conflicts")
+        elif module_conflicts > 0 and row[c("status")] == t("guided.status.incomplete"):
+            row[c("status")] = t("guided.status.incomplete_conflicts")
+
+    if module_status_rows:
+        st.markdown(t("guided.module_status_heading"))
+        # "Vollständig"/"Unvollständig" is about open EITHER/OR choices
+        # only (see the open_choices logic above) - completely
+        # independent of how many rows ended up selected. Without this
+        # caption, a module showing "0" selected rows next to
+        # "Vollständig" reads as contradictory (a real user report) even
+        # though it's working as designed - e.g. an exam-only module
+        # with "Prüfungen einschliessen" unchecked has nothing left to
+        # choose (hence complete) and legitimately contributes zero rows.
+        _help_popover(t("guided.module_status_caption"))
+        status_tones = {
+            t("guided.status.complete"): "success",
+            t("guided.status.incomplete"): "warning",
+            t("guided.status.complete_conflicts"): "warning",
+            t("guided.status.incomplete_conflicts"): "danger",
+        }
+        st.dataframe(
+            _style_status_column(pd.DataFrame(module_status_rows), c("status"), status_tones),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                c("open_choice_components"): st.column_config.NumberColumn(
+                    c("open_choice_components"), help=t("guided.module_status.open_choice_help")
+                ),
+                c("selected_rows"): st.column_config.NumberColumn(
+                    c("selected_rows"), help=t("guided.module_status.selected_rows_help")
+                ),
+            },
+        )
+    return selected_modules
+
+
+def _render_course_selection(
+    filtered_with_ids: List[Tuple[int, Any]],
+    modules_with_id: List[Tuple[int, Any]],
+    include_exams: bool,
+) -> List[Any]:
+    """Selection mode "course": one table row per course (all its groups). Returns the selected rows."""
+    # "course" mode: coarser-grained than "module" mode - groups purely
+    # by the base course title from _split_course_variant() (ignoring
+    # Modul-Nr/Kurs-Nr structure entirely) and selects/deselects ALL
+    # rows of a base course at once, including every group/run variant.
+    # There is no mandatory-vs-choice component resolution here - that
+    # nuance only exists in "module" mode; this mode is meant for
+    # students who just want "give me everything under this course
+    # name" without picking between parallel group offerings.
+    # Same "two groupings" split as "module" mode above: `grouped` is the
+    # filtered/visible subset shown in the table, `grouped_all` is every
+    # module, used below to resolve the full row set for an
+    # already-selected base course even while a filter currently hides
+    # it - see the comment at "module" mode's `grouped_modules_all`.
+    grouped: dict[str, list[tuple[int, Any, str, bool]]] = {}
+    for module_id, module in filtered_with_ids:
+        base, variant, _ = _split_course_variant(module.modulname)
+        is_exam = _is_exam_row(module)
+        grouped.setdefault(base, []).append((module_id, module, variant, is_exam))
+
+    grouped_all: dict[str, list[tuple[int, Any, str, bool]]] = {}
+    for module_id, module in modules_with_id:
+        base, variant, _ = _split_course_variant(module.modulname)
+        is_exam = _is_exam_row(module)
+        grouped_all.setdefault(base, []).append((module_id, module, variant, is_exam))
+
+    course_version, course_forced_selection = _select_all_controls("course_selector", sorted(grouped.keys()))
+
+    group_rows = []
+    group_row_keys: list[str] = []
+    for base, items in sorted(grouped.items(), key=lambda item: item[0].lower()):
+        dates = sorted({it[1].datum for it in items if getattr(it[1], "datum", None) is not None})
+        variants = sorted({it[2] for it in items if it[2]})
+        exam_count = sum(1 for it in items if it[3])
+        first_date = dates[0].strftime("%Y-%m-%d") if dates else ""
+        last_date = dates[-1].strftime("%Y-%m-%d") if dates else ""
+        date_range = f"{first_date} - {last_date}" if first_date and last_date else ""
+
+        group_rows.append(
+            {
+                c("base_course"): base,
+                c("rows"): len(items),
+                c("variants_count"): len(variants),
+                c("exam_dates"): exam_count,
+                c("period"): date_range,
+                c("source"): _zusatzmodul_marker(items[0][1]),
+            }
+        )
+        group_row_keys.append(base)
+
+    df_groups = pd.DataFrame(group_rows)
+    # See the identical comment at the "module" mode table above - same
+    # underlying cause (native row selection instead of a
+    # data_editor/CheckboxColumn), same reasoning.
+    course_desired_keys = (
+        set(course_forced_selection)
+        if course_forced_selection is not None
+        else set(st.session_state.get("selected_course_bases", []))
+    )
+    checked_now = _dataframe_row_selection(
+        df_groups,
+        group_row_keys,
+        course_desired_keys,
+        df_key=f"course_group_selector_df_{course_version}",
+        hide_index=True,
+        width="stretch",
+        column_order=[
+            column
+            for column in df_groups.columns
+            if bool(st.session_state.get("processed_modules_zusatz")) or column != c("source")
+        ],
+    )
+
+    # Merge rather than overwrite (see "module" mode's identical fix):
+    # a base course not currently visible in this table keeps whatever
+    # selection state it had before.
+    selected_bases_prev_all = set(st.session_state.get("selected_course_bases", []))
+    selected_bases = (selected_bases_prev_all - set(grouped.keys())) | checked_now
+    st.session_state.selected_course_bases = sorted(selected_bases)
+
+    selected_modules = []
+    for base, items in grouped_all.items():
+        if base not in selected_bases:
+            continue
+        for _, module, _, is_exam in items:
+            if (not include_exams) and is_exam:
+                continue
+            selected_modules.append(module)
+
+    with st.expander(t("guided.course_details_expander")):
+        for base, items in sorted(grouped.items(), key=lambda item: item[0].lower()):
+            variant_labels = sorted({it[2] if it[2] else "STANDARD" for it in items})
+            exam_count = sum(1 for it in items if it[3])
+            st.markdown(f"**{base}**")
+            st.caption(t("guided.course_details_caption", variants=", ".join(variant_labels), exams=exam_count))
+    return selected_modules
+
+
+def _render_row_selection(
+    filtered_with_ids: List[Tuple[int, Any]],
+    modules_with_id: List[Tuple[int, Any]],
+    include_exams: bool,
+) -> List[Any]:
+    """Selection mode "row": every single schedule row is selectable. Returns the selected rows."""
+    # "row" mode: the finest-grained option - every individual filtered
+    # schedule row is natively selectable (see _dataframe_row_selection),
+    # no grouping/variant logic at all. `module_id` (the row's position
+    # in the master all_modules list, from filtered_with_ids) is stashed
+    # in the table itself (c("id") column) purely so the selection can
+    # be mapped back to module objects below via `selected_ids`/
+    # `modules_with_id`.
+    included_ids = [
+        module_id
+        for module_id, module in filtered_with_ids
+        if include_exams or not _is_exam_row(module)
+    ]
+    row_version, row_forced_selection = _select_all_controls("row_selector", included_ids)
+
+    # Persisted across reruns/filter changes under its own key (position-
+    # based `module_id`, stable for the lifetime of `all_modules` - see
+    # "module"/"course" mode's identical `grouped_modules_all`/`grouped_all`
+    # comments above for why a filtered-out selection must not be lost).
+    selected_row_ids_prev_all = set(st.session_state.get("selected_row_ids", []))
+
+    rows = []
+    row_ids_in_order: list[int] = []
+    excluded_exam_rows = 0
+    for module_id, module in filtered_with_ids:
+        if (not include_exams) and _is_exam_row(module):
+            excluded_exam_rows += 1
+            continue
+        rows.append(_module_to_row(module, module_id))
+        row_ids_in_order.append(module_id)
+
+    if excluded_exam_rows:
+        st.caption(t("guided.exams_hidden_caption", count=excluded_exam_rows))
+
+    df_choice = pd.DataFrame(rows)
+    row_desired_ids = set(row_forced_selection) if row_forced_selection is not None else selected_row_ids_prev_all
+    checked_now = _dataframe_row_selection(
+        df_choice,
+        row_ids_in_order,
+        row_desired_ids,
+        df_key=f"course_selector_df_{row_version}",
+        hide_index=True,
+        width="stretch",
+        column_config={
+            # Explicit typed columns instead of leaving these as plain
+            # text: consistent locale-aware formatting, right-alignment
+            # for the numeric column, and a narrower default width than
+            # a free-text column would get (this table gets wide fast
+            # with 12+ columns, so every column that doesn't need full
+            # text width helps keep it scannable without horizontal
+            # scrolling).
+            c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
+            c("start"): st.column_config.TimeColumn(c("start"), format="HH:mm", width="small"),
+            c("end"): st.column_config.TimeColumn(c("end"), format="HH:mm", width="small"),
+            c("ects"): _ects_column(df_choice),
+        },
+    )
+
+    # Merge rather than overwrite (see "module"/"course" mode's identical
+    # fix above): a row not currently visible in this table keeps
+    # whatever selection state it had before.
+    visible_ids = set(idx for idx, _ in filtered_with_ids)
+    selected_ids = (selected_row_ids_prev_all - visible_ids) | checked_now
+    st.session_state.selected_row_ids = sorted(selected_ids)
+    selected_modules = [m for idx, m in modules_with_id if idx in selected_ids]
+    return selected_modules
+
+
+def render_guided_planning(all_modules: List[Any]) -> List[Any]:
+    """
+    Guided, German-first course planning assistant with dynamic questions.
+    This is the main interactive tab where a student narrows the full
+    uploaded schedule (`all_modules`) down to their actual course selection.
+    Returns the final selected module list, which the caller also stores in
+    st.session_state.selected_modules (this function has that side effect
+    itself, right before returning) so it drives the other tabs (dashboard,
+    timetable, conflicts, export) on subsequent reruns.
+
+    Overall flow (rendered top-to-bottom; only Schritt 1/2/3 are numbered
+    in the UI - see the "guided.step*" i18n keys - the selection-mode
+    widgets and the module component/status sections in between are
+    unnumbered subsections of Schritt 2, not separate numbered steps):
+      Schritt 1 - Absence rules: three yes/no questions (period / individual
+        dates / recurring blocked weekdays) that populate the
+        st.session_state.absence_* keys read by _absence_settings()
+        elsewhere. These rules don't filter what's selectable here; they
+        drive the absence-risk warnings shown in the dashboard/conflicts
+        tabs and the blocked-day overlay in the timetable chart.
+      Schritt 2 - Search/filter widgets: free-text and structured filters
+        (Modul-Nr, Kurs-Nr, keyword, module type, weekday, lecturer) that
+        narrow `all_modules` down to a working set `filtered` before any
+        selection UI is shown - this keeps large catalogs manageable.
+        Immediately below the filters, the student picks one of three
+        granularities for making their selection (radio "selection_mode"):
+          - "module" mode: select whole modules (grouped by Modul-Nr /
+            base title via _module_group_key), then, per selected module,
+            resolve mandatory vs. choice course components (see the
+            variant-family logic below - this is the most complex path).
+            A single-variant ("mandatory") component additionally gets its
+            own include/exclude checkbox, so a module listing several
+            differently-named, individually optional components (e.g.
+            "A11-1 Sucht"/"A11-4 Onlineberatung", where only some are
+            actually required - not a "/Gruppe A"-style either/or choice)
+            can have the unneeded ones excluded without deselecting the
+            whole module (see excluded_module_components). Two unnumbered
+            subsections follow only in this mode: a
+            per-module component breakdown expander
+            ("module_components_heading"), then a status table
+            summarizing completeness (any open mandatory choices?) and
+            conflicts per module ("module_status_heading").
+          - "course" mode: select whole base courses (grouped by
+            _split_course_variant's base title), including all their
+            variants at once - coarser-grained than "module" mode.
+          - "row" mode: select individual schedule rows directly via a
+            checkbox data_editor - the finest-grained, most manual option.
+      Schritt 3 - Timetable preview: a read-only weekly/semester overview
+        (_render_semester_preview_grid()) showing the student's current
+        selection in color against every other offered course in light
+        grey, so they can sanity-check the shape of their plan before
+        moving on to the dashboard/conflicts/export tabs.
+
+    Because Streamlit reruns this whole function on every widget
+    interaction, all cross-rerun choices (selected keys, filter values) are
+    read from / written back to st.session_state via widget `key=` bindings
+    or explicit session_state assignments, so the UI stays consistent across
+    reruns rather than resetting.
+    """
+    st.subheader(t("guided.subheader"))
+
+    if not all_modules:
+        st.info(t("guided.no_data"))
+        return []
+
+    st.markdown(t("guided.intro"))
+
+    _render_guided_absence_step(all_modules)
 
     # Schritt 2 (search/filter) and the former Schritt 3 (make a selection)
     # are one merged card/section now - a student searches for courses and
@@ -4707,643 +5376,11 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
     filtered_with_ids = [(idx, m) for idx, m in modules_with_id if id(m) in filtered_ids]
 
     if selection_mode == t("guided.mode.module"):
-        # "module" mode, part A: build one row per module-group (see
-        # _module_group_key - prefers Modul-Nr, falls back to base title) in
-        # a checkbox table, so the student first picks *which modules*
-        # they're taking before drilling into per-component variant choices
-        # further below.
-        #
-        # Two groupings are built here on purpose: `grouped_modules` (table
-        # rows, filtered subset only - what the student currently sees and
-        # can click) and `grouped_modules_all` (every module, unfiltered -
-        # used below to resolve the FULL set of rows for an already-selected
-        # module even while a filter currently hides it). Without the
-        # second one, narrowing a filter (typing a search term, ticking a
-        # weekday) would silently drop any previously selected module that
-        # the new filter no longer shows, because the selection used to be
-        # rebuilt purely from the filtered table every rerun - a real,
-        # reported bug ("Filterwahl führt zur Löschung").
-        grouped_modules: dict[str, list[Any]] = {}
-        for _, module in filtered_with_ids:
-            key = _module_group_key(module)
-            grouped_modules.setdefault(key, []).append(module)
-
-        grouped_modules_all: dict[str, list[Any]] = {}
-        for module in all_modules:
-            key = _module_group_key(module)
-            grouped_modules_all.setdefault(key, []).append(module)
-
-        module_version, module_forced_selection = _select_all_controls("module_selector", sorted(grouped_modules.keys()))
-
-        module_rows = []
-        module_row_keys: list[str] = []
-        for key, items in sorted(grouped_modules.items(), key=lambda pair: _module_group_display(pair[0], pair[1]).lower()):
-            courses = sorted({str(getattr(m, "kurs_nr", "") or "") for m in items if getattr(m, "kurs_nr", None)})
-            exam_count = sum(1 for m in items if getattr(m, "ist_pruefung", False))
-            dates = sorted({m.datum for m in items if getattr(m, "datum", None) is not None})
-            first_date = dates[0].strftime("%Y-%m-%d") if dates else ""
-            last_date = dates[-1].strftime("%Y-%m-%d") if dates else ""
-            date_range = f"{first_date} - {last_date}" if first_date and last_date else ""
-            label = _module_group_display(key, items)
-            # No 🎓 prefix here anymore (used to be the data_editor-compatible
-            # substitute for row coloring, see _style_source_rows) - the
-            # "Quelle" column below is now always filled with an unambiguous
-            # "BSc"/"MSc" value, so a second marker on this column was
-            # reported as confusing/redundant rather than helpful.
-            module_rows.append(
-                {
-                    c("module_group"): label,
-                    c("module_key"): key,
-                    c("courses"): len(courses),
-                    # Codes of ALL courses of the module: a module row used to
-                    # look like it IS its first course ("A11 - A11-1 ..."), so
-                    # testers believed A11-2 ... A11-7 were missing.
-                    c("course_list"): ", ".join(courses) or "–",
-                    c("rows"): len(items),
-                    c("exam_dates"): exam_count,
-                    c("period"): date_range,
-                    # A module group is expected to come from exactly one
-                    # source list (main vs. Zusatzmodule) - real ZHAW
-                    # Bachelor/Master Modul-Nr namespaces were verified to
-                    # not collide (zero overlap across the full real BSc/MSc
-                    # catalogs) - so the first row's flag represents the
-                    # whole group.
-                    c("source"): _zusatzmodul_marker(items[0]),
-                }
-            )
-            module_row_keys.append(key)
-
-        st.caption(t("guided.module_table_hint"))
-        module_df = pd.DataFrame(module_rows)
-        module_desired_keys = (
-            set(module_forced_selection)
-            if module_forced_selection is not None
-            else set(st.session_state.get("selected_module_keys", []))
-        )
-        show_source_column = bool(st.session_state.get("processed_modules_zusatz"))
-        checked_now = _dataframe_row_selection(
-            module_df,
-            module_row_keys,
-            module_desired_keys,
-            df_key=f"module_group_selector_df_{module_version}",
-            hide_index=True,
-            width="stretch",
-            # "Modul-Key" is an internal identifier (e.g. "BASIS::einfül...")
-            # and "Quelle" is always "MSc" without a Zusatz upload - both
-            # only add noise for a student.
-            column_order=[
-                column
-                for column in module_df.columns
-                if column != c("module_key") and (show_source_column or column != c("source"))
-            ],
-        )
-
-        # Merge rather than overwrite: a key that isn't currently visible in
-        # this table (filtered out) keeps whatever selection state it had
-        # before - only the keys actually shown just now are authoritative
-        # from `checked_now`. See the comment at `grouped_modules_all`
-        # above for why this matters.
-        selected_keys_prev_all = set(st.session_state.get("selected_module_keys", []))
-        selected_keys = (selected_keys_prev_all - set(grouped_modules.keys())) | checked_now
-        st.session_state.selected_module_keys = sorted(selected_keys)
-
-        selected_modules = []
-        selected_by_module_key: dict[str, list[Any]] = {}
-        module_status_rows = []
-
-        st.markdown(t("guided.module_components_heading"))
-
-        # "module" mode, part B: for every module the student checked above,
-        # resolve its internal structure into "mandatory" vs. "choice"
-        # course components:
-        #   - Exams are pulled out separately (exam_items) and only added
-        #     back in if the "include_exams" checkbox is on - they're never
-        #     part of the mandatory/choice resolution below.
-        #   - The remaining (non-exam) rows are grouped into "families" by
-        #     _module_course_family_key() - roughly "one lecture", "one
-        #     seminar", etc. within the module.
-        #   - Within each family, rows are further grouped by
-        #     _module_variant_label() (the "/Gruppe A" style suffix parsed
-        #     by _split_course_variant). If a family has exactly ONE
-        #     distinct variant label, there is nothing to choose - it's
-        #     auto-included as "mandatory" (this also covers the common case
-        #     of a component with no group/run suffix at all, which
-        #     normalizes to the single label "STANDARD"). If a family has
-        #     TWO OR MORE distinct variant labels (e.g. "GRUPPE A" vs.
-        #     "GRUPPE B"), that's genuinely a choice the student must make -
-        #     these are mutually exclusive alternative deliveries of the
-        #     same component, not separate things to attend simultaneously -
-        #     so a selectbox is rendered and nothing is added until the
-        #     student actively picks one ("not selected" leaves it as an
-        #     open_choices count, surfaced in the step-5 status table below).
-        # Resolved from `grouped_modules_all` (every module, not the
-        # currently filtered/visible subset) so a module that's selected but
-        # momentarily hidden by a filter still gets its full set of rows
-        # resolved into `selected_modules` below - see the comment at
-        # `grouped_modules_all`'s definition above.
-        #
-        # excluded_components tracks which single-variant ("mandatory")
-        # family components the student has opted OUT of (see the checkbox
-        # inside the loop below) - initialized once here from session_state
-        # and mutated in place across every module this loop iterates over,
-        # then written back once after the loop so one module's checkbox
-        # click can't accidentally clobber another module's exclusions
-        # within the same rerun.
-        excluded_components = set(st.session_state.get("excluded_module_components", []))
-        # Modules whose "start unchecked" default was already applied. Only
-        # modules that are still selected are remembered, so deselecting and
-        # re-selecting a module starts from the default again.
-        defaults_applied = set(st.session_state.get("module_defaults_applied", [])) & selected_keys
-        for key, items in sorted(grouped_modules_all.items(), key=lambda pair: _module_group_display(pair[0], pair[1]).lower()):
-            if key not in selected_keys:
-                continue
-
-            label = _module_group_display(key, items)
-            non_exam_items = [m for m in items if not _is_exam_row(m)]
-            exam_items = [m for m in items if _is_exam_row(m)]
-
-            families: dict[str, list[Any]] = {}
-            for module in non_exam_items:
-                fam_key = _module_course_family_key(module)
-                families.setdefault(fam_key, []).append(module)
-
-            starts_empty = _starts_without_components(len(families))
-            if key not in defaults_applied:
-                defaults_applied.add(key)
-                if starts_empty:
-                    excluded_components.update(f"{key}::{fam_key}" for fam_key in families)
-
-            module_selected = []
-            open_choices = 0
-            ambiguous_parallel_components: list[str] = []
-            undecided_group_components: list[str] = []
-
-            # Remove-this-module button sits right next to its own expander
-            # (not in a separate, unrelated "Deine aktuelle Auswahl" list
-            # further down, as an earlier version did) - reported as
-            # confusing precisely because it was disconnected from the
-            # module it would remove. Clicking it must take effect
-            # immediately without the module's own now-stale expander
-            # content rendering below it in the same pass, which needs
-            # `guided_step2_card` cleanly exited before `st.rerun()` - see
-            # _render_selected_items_removal()'s docstring for the full
-            # story of why an `st.rerun()` from inside a still-open,
-            # manually-managed card() corrupts the next render (the exact
-            # bug this reuses the fix for, just triggered from a different,
-            # deeper call site this time).
-            expander_col, remove_col = st.columns([8, 1])
-            with remove_col:
-                st.write("")  # vertical spacer so the button aligns with the expander header, not its own top
-                if st.button(
-                    "✕",
-                    key=f"remove_module_{key}",
-                    help=t("guided.remove_selection_help"),
-                ):
-                    remaining = set(st.session_state.get("selected_module_keys", [])) - {key}
-                    st.session_state.selected_module_keys = sorted(remaining)
-                    # Also drop any per-component exclusions recorded for
-                    # THIS module (keys are namespaced "<module key>::
-                    # <family key>", see excluded_components above) - they'd
-                    # otherwise sit around unused until the exact same
-                    # module/family-key combination is selected again, which
-                    # is harmless but needless clutter.
-                    remaining_exclusions = {
-                        k for k in st.session_state.get("excluded_module_components", [])
-                        if not k.startswith(f"{key}::")
-                    }
-                    st.session_state.excluded_module_components = sorted(remaining_exclusions)
-                    guided_step2_card.__exit__(None, None, None)
-                    st.rerun()
-
-            with expander_col, st.expander(t("guided.module_components_expander", module=label), expanded=starts_empty):
-                # One uniform pattern for EVERY component (pilot feedback:
-                # A11-1/-2 showed a group multiselect while A11-3/-4 showed a
-                # checkbox - same concept, two different widgets, chosen only
-                # by how the source data happens to be structured): each
-                # component gets the same "include" checkbox; if it ALSO has
-                # several groups, the group choice appears underneath as a
-                # refinement, not as a replacement.
-                st.caption(
-                    t("guided.components_intro_pick" if starts_empty else "guided.components_intro", count=len(families))
-                )
-                fam_state: dict[str, tuple[bool, dict[str, list[str]]]] = {}
-                fam_dims = {fk: _component_group_dimensions(fi) for fk, fi in families.items()}
-                # Components that need a decision first, then the mandatory
-                # ones: the student works through a short "to decide" list
-                # instead of scanning every component for a group field.
-                ordered_families = sorted(families.items(), key=lambda pair: (not fam_dims[pair[0]], pair[0]))
-                n_choice = sum(1 for d in fam_dims.values() if d)
-                last_section = None
-                for fam_key, fam_items in ordered_families:
-                    exclusion_key = f"{key}::{fam_key}"
-                    dims = fam_dims[fam_key]
-                    section = "choice" if dims else "mandatory"
-                    if section != last_section and n_choice and n_choice < len(families):
-                        st.markdown(
-                            t("guided.components_choose_heading", count=n_choice)
-                            if dims
-                            else t(
-                                "guided.components_plain_heading" if starts_empty else "guided.components_mandatory_heading",
-                                count=len(families) - n_choice,
-                            )
-                        )
-                    last_section = section
-                    # Default is included (opt-out, not opt-in): the common
-                    # case of a module with one lecture/seminar component
-                    # keeps working with zero extra clicks. Exclusions are
-                    # tracked per (module key, family key) in
-                    # excluded_module_components so they persist across
-                    # reruns and don't collide across modules.
-                    is_included = st.checkbox(
-                        t("guided.include_component_checkbox_named", family=_component_display_label(fam_key, fam_items)),
-                        value=exclusion_key not in excluded_components,
-                        key=f"include_component_{exclusion_key}",
-                        help=t("guided.include_component_help"),
-                    )
-                    if is_included:
-                        excluded_components.discard(exclusion_key)
-                    else:
-                        excluded_components.add(exclusion_key)
-
-                    # One selector per KIND of choice (Gruppe, Halbklasse,
-                    # Durchführung ...): A11-4 has Halbklasse AND a
-                    # Supervisionsgruppe, EF12-1 a Durchführung AND a Gruppe
-                    # inside it - merging them into one list made no sense.
-                    # Rows without a group part (and "Ganzklasse") are common
-                    # to everybody and never filtered.
-                    chosen_by_dim: dict[str, list[str]] = {}
-                    if dims:
-                        # Status badge sits above the choice but is only known
-                        # after the widgets ran: placeholder filled below.
-                        status_slot = st.empty()
-                        # 2+ values: the student may or may not know their
-                        # group yet - so ALL start selected and the student
-                        # narrows down once they know theirs. Sessions of
-                        # the same course never count as conflicts with each
-                        # other (see scheduler.find_time_conflicts), only
-                        # against OTHER courses. Rendered (disabled) even
-                        # while the component is excluded: a widget that is
-                        # not rendered loses its stored value, which would
-                        # silently reset a group choice the moment the
-                        # student re-includes it.
-                        _indent, group_col = st.columns([1, 14])
-                        with group_col:
-                            for dim, dim_values in dims.items():
-                                dim_label_key = {
-                                    "HALBKLASSE": "guided.variant_select_label_halbklasse",
-                                    "TEILKLASSE": "guided.variant_select_label_teilklasse",
-                                    "DURCHFÜHRUNG": "guided.variant_select_label_durchfuehrung",
-                                }.get(dim, "guided.variant_select_label")
-                                # Pills instead of a multiselect: all options
-                                # visible at once, one tap each, no chip
-                                # overflow with 8 groups. Nothing tapped =
-                                # "group not known yet" = ALL groups stay in
-                                # (same state as the former "all preselected"),
-                                # so tapping ONE pill is all it takes to choose.
-                                picked = list(
-                                    st.pills(
-                                        t(dim_label_key),
-                                        options=dim_values,
-                                        selection_mode="multi",
-                                        default=None,
-                                        format_func=_variant_display_name,
-                                        # single kind: key unchanged from before
-                                        key=f"variant_multi::{key}::{fam_key}" + ("" if len(dims) == 1 else f"::{dim}"),
-                                        help=t(
-                                            {
-                                                "HALBKLASSE": "guided.variant_help_halbklasse",
-                                                "TEILKLASSE": "guided.variant_help_teilklasse",
-                                                "DURCHFÜHRUNG": "guided.variant_help_durchfuehrung",
-                                            }.get(dim, "guided.variant_select_help")
-                                        ),
-                                        disabled=not is_included,
-                                    )
-                                    or []
-                                )
-                                chosen_by_dim[dim] = picked or list(dim_values)
-                        status_slot.markdown(_component_status_badge(dims, chosen_by_dim, is_included))
-                    fam_state[fam_key] = (is_included, chosen_by_dim)
-
-                    component_rows = _component_selected_rows(fam_items, is_included, chosen_by_dim)
-                    module_selected.extend(component_rows)
-
-                    if is_included and not dims and _has_undistinguished_parallel_offerings(fam_items):
-                        # Several genuinely parallel offerings (e.g. half-
-                        # classes) that the source data only tells apart by
-                        # lecturer, not by a "/Gruppe A" title suffix - we
-                        # can't know which one the student is in, so this is
-                        # only flagged, not changed.
-                        ambiguous_parallel_components.append(fam_key)
-                    if is_included and dims:
-                        if any(not chosen_by_dim[dim] for dim in dims):
-                            open_choices += 1
-                        elif any(len(chosen_by_dim[dim]) == len(values) for dim, values in dims.items()):
-                            undecided_group_components.append(fam_key)
-                    elif not is_included and not dims:
-                        st.markdown(_component_status_badge({}, {}, False))
-
-                selected_exam_rows: list[Any] = []
-                if include_exams:
-                    # An exam follows its course: dropped when the course is
-                    # excluded or the exam belongs to a group the student did
-                    # not pick (FS27 EF11-1: "Durchführung 1 / Prüfung").
-                    for exam_row in exam_items:
-                        included, chosen_for_exam = fam_state.get(_module_course_family_key(exam_row), (True, {}))
-                        if _component_selected_rows([exam_row], included, chosen_for_exam):
-                            module_selected.append(exam_row)
-                            selected_exam_rows.append(exam_row)
-
-                if not any(included for included, _ in fam_state.values()):
-                    # Nothing attended yet: say so right where the decision is
-                    # made, and keep the module "open" in the status table.
-                    open_choices += 1
-                    st.warning(t("guided.no_component_selected"))
-
-                st.caption(
-                    t(
-                        "guided.module_caption",
-                        exams=len(selected_exam_rows) if include_exams else len(exam_items),
-                        open=len(set(undecided_group_components)),
-                    )
-                )
-                multi_slot_exams = _multi_slot_exam_courses(selected_exam_rows)
-                if include_exams and multi_slot_exams:
-                    st.caption(t("guided.exam_slots_hint", courses=", ".join(multi_slot_exams)))
-                if undecided_group_components:
-                    st.caption(
-                        t(
-                            "guided.groups_undecided_hint",
-                            components=", ".join(sorted(set(undecided_group_components))),
-                        )
-                    )
-                if ambiguous_parallel_components:
-                    st.caption(
-                        "⚠ " + t(
-                            "guided.parallel_groups_hint",
-                            components=", ".join(sorted(set(ambiguous_parallel_components))),
-                        )
-                    )
-
-            selected_by_module_key[key] = module_selected
-            selected_modules.extend(module_selected)
-            module_status_rows.append(
-                {
-                    c("module_group"): label,
-                    c("open_choice_components"): open_choices,
-                    c("selected_rows"): len(module_selected),
-                    c("status"): t("guided.status.incomplete") if open_choices > 0 else t("guided.status.complete"),
-                }
-            )
-
-        # Persist every include/exclude checkbox click from the loop above in
-        # one write, after the loop - see the comment where excluded_
-        # components was initialized for why this is done once here rather
-        # than inside the loop.
-        st.session_state.excluded_module_components = sorted(excluded_components)
-        st.session_state.module_defaults_applied = sorted(defaults_applied)
-
-        # Deduplicate selected modules by object identity. A single row can
-        # end up added to `selected_modules` more than once here because the
-        # per-module loop above extends it once per module-group iteration -
-        # if the same underlying row object were ever reachable from two
-        # different module groups (e.g. an edge case in the grouping), this
-        # collapses it back to one entry. seen_ids uses id() rather than
-        # value equality for the same reason as elsewhere in this function
-        # (see the "modules_with_id" comment above): value-equal-but-
-        # distinct rows must NOT be collapsed into each other.
-        unique_selected = []
-        seen_ids = set()
-        for module in selected_modules:
-            mid = id(module)
-            if mid in seen_ids:
-                continue
-            seen_ids.add(mid)
-            unique_selected.append(module)
-        selected_modules = unique_selected
-
-        # Enrich module status with conflict information: run the real
-        # scheduler.find_time_conflicts() over the final selection (not the
-        # local _calculate_* overlap helpers - this reuses the same
-        # conflict definition the Conflicts tab uses) and back-annotate each
-        # module's status row with how many of ITS OWN selected rows
-        # participate in at least one conflict. matching_key re-derives
-        # which grouped_modules_all key a status row belongs to by comparing
-        # display labels (module_status_rows only stored the display label,
-        # not the key itself, when it was built above) so we can look up
-        # that module's selected rows in selected_by_module_key. Uses
-        # `grouped_modules_all`, not the filtered `grouped_modules`, since a
-        # selected-but-currently-filtered-out module still has a status row
-        # here (see the comment at `grouped_modules_all`'s definition).
-        selected_conflicts = find_time_conflicts(selected_modules)
-        conflict_module_ids = {id(left) for left, _ in selected_conflicts} | {id(right) for _, right in selected_conflicts}
-        for row in module_status_rows:
-            matching_key = None
-            for key, items in grouped_modules_all.items():
-                if _module_group_display(key, items) == row[c("module_group")]:
-                    matching_key = key
-                    break
-            module_conflicts = 0
-            if matching_key is not None:
-                module_conflicts = sum(1 for m in selected_by_module_key.get(matching_key, []) if id(m) in conflict_module_ids)
-
-            row[c("conflict_rows")] = module_conflicts
-            if module_conflicts > 0 and row[c("status")] == t("guided.status.complete"):
-                row[c("status")] = t("guided.status.complete_conflicts")
-            elif module_conflicts > 0 and row[c("status")] == t("guided.status.incomplete"):
-                row[c("status")] = t("guided.status.incomplete_conflicts")
-
-        if module_status_rows:
-            st.markdown(t("guided.module_status_heading"))
-            # "Vollständig"/"Unvollständig" is about open EITHER/OR choices
-            # only (see the open_choices logic above) - completely
-            # independent of how many rows ended up selected. Without this
-            # caption, a module showing "0" selected rows next to
-            # "Vollständig" reads as contradictory (a real user report) even
-            # though it's working as designed - e.g. an exam-only module
-            # with "Prüfungen einschliessen" unchecked has nothing left to
-            # choose (hence complete) and legitimately contributes zero rows.
-            _help_popover(t("guided.module_status_caption"))
-            status_tones = {
-                t("guided.status.complete"): "success",
-                t("guided.status.incomplete"): "warning",
-                t("guided.status.complete_conflicts"): "warning",
-                t("guided.status.incomplete_conflicts"): "danger",
-            }
-            st.dataframe(
-                _style_status_column(pd.DataFrame(module_status_rows), c("status"), status_tones),
-                hide_index=True,
-                width="stretch",
-                column_config={
-                    c("open_choice_components"): st.column_config.NumberColumn(
-                        c("open_choice_components"), help=t("guided.module_status.open_choice_help")
-                    ),
-                    c("selected_rows"): st.column_config.NumberColumn(
-                        c("selected_rows"), help=t("guided.module_status.selected_rows_help")
-                    ),
-                },
-            )
-
+        selected_modules = _render_module_selection(all_modules, filtered_with_ids, include_exams, guided_step2_card)
     elif selection_mode == t("guided.mode.course"):
-        # "course" mode: coarser-grained than "module" mode - groups purely
-        # by the base course title from _split_course_variant() (ignoring
-        # Modul-Nr/Kurs-Nr structure entirely) and selects/deselects ALL
-        # rows of a base course at once, including every group/run variant.
-        # There is no mandatory-vs-choice component resolution here - that
-        # nuance only exists in "module" mode; this mode is meant for
-        # students who just want "give me everything under this course
-        # name" without picking between parallel group offerings.
-        # Same "two groupings" split as "module" mode above: `grouped` is the
-        # filtered/visible subset shown in the table, `grouped_all` is every
-        # module, used below to resolve the full row set for an
-        # already-selected base course even while a filter currently hides
-        # it - see the comment at "module" mode's `grouped_modules_all`.
-        grouped: dict[str, list[tuple[int, Any, str, bool]]] = {}
-        for module_id, module in filtered_with_ids:
-            base, variant, _ = _split_course_variant(module.modulname)
-            is_exam = _is_exam_row(module)
-            grouped.setdefault(base, []).append((module_id, module, variant, is_exam))
-
-        grouped_all: dict[str, list[tuple[int, Any, str, bool]]] = {}
-        for module_id, module in modules_with_id:
-            base, variant, _ = _split_course_variant(module.modulname)
-            is_exam = _is_exam_row(module)
-            grouped_all.setdefault(base, []).append((module_id, module, variant, is_exam))
-
-        course_version, course_forced_selection = _select_all_controls("course_selector", sorted(grouped.keys()))
-
-        group_rows = []
-        group_row_keys: list[str] = []
-        for base, items in sorted(grouped.items(), key=lambda item: item[0].lower()):
-            dates = sorted({it[1].datum for it in items if getattr(it[1], "datum", None) is not None})
-            variants = sorted({it[2] for it in items if it[2]})
-            exam_count = sum(1 for it in items if it[3])
-            first_date = dates[0].strftime("%Y-%m-%d") if dates else ""
-            last_date = dates[-1].strftime("%Y-%m-%d") if dates else ""
-            date_range = f"{first_date} - {last_date}" if first_date and last_date else ""
-
-            group_rows.append(
-                {
-                    c("base_course"): base,
-                    c("rows"): len(items),
-                    c("variants_count"): len(variants),
-                    c("exam_dates"): exam_count,
-                    c("period"): date_range,
-                    c("source"): _zusatzmodul_marker(items[0][1]),
-                }
-            )
-            group_row_keys.append(base)
-
-        df_groups = pd.DataFrame(group_rows)
-        # See the identical comment at the "module" mode table above - same
-        # underlying cause (native row selection instead of a
-        # data_editor/CheckboxColumn), same reasoning.
-        course_desired_keys = (
-            set(course_forced_selection)
-            if course_forced_selection is not None
-            else set(st.session_state.get("selected_course_bases", []))
-        )
-        checked_now = _dataframe_row_selection(
-            df_groups,
-            group_row_keys,
-            course_desired_keys,
-            df_key=f"course_group_selector_df_{course_version}",
-            hide_index=True,
-            width="stretch",
-            column_order=[
-                column
-                for column in df_groups.columns
-                if bool(st.session_state.get("processed_modules_zusatz")) or column != c("source")
-            ],
-        )
-
-        # Merge rather than overwrite (see "module" mode's identical fix):
-        # a base course not currently visible in this table keeps whatever
-        # selection state it had before.
-        selected_bases_prev_all = set(st.session_state.get("selected_course_bases", []))
-        selected_bases = (selected_bases_prev_all - set(grouped.keys())) | checked_now
-        st.session_state.selected_course_bases = sorted(selected_bases)
-
-        selected_modules = []
-        for base, items in grouped_all.items():
-            if base not in selected_bases:
-                continue
-            for _, module, _, is_exam in items:
-                if (not include_exams) and is_exam:
-                    continue
-                selected_modules.append(module)
-
-        with st.expander(t("guided.course_details_expander")):
-            for base, items in sorted(grouped.items(), key=lambda item: item[0].lower()):
-                variant_labels = sorted({it[2] if it[2] else "STANDARD" for it in items})
-                exam_count = sum(1 for it in items if it[3])
-                st.markdown(f"**{base}**")
-                st.caption(t("guided.course_details_caption", variants=", ".join(variant_labels), exams=exam_count))
-
+        selected_modules = _render_course_selection(filtered_with_ids, modules_with_id, include_exams)
     else:
-        # "row" mode: the finest-grained option - every individual filtered
-        # schedule row is natively selectable (see _dataframe_row_selection),
-        # no grouping/variant logic at all. `module_id` (the row's position
-        # in the master all_modules list, from filtered_with_ids) is stashed
-        # in the table itself (c("id") column) purely so the selection can
-        # be mapped back to module objects below via `selected_ids`/
-        # `modules_with_id`.
-        included_ids = [
-            module_id
-            for module_id, module in filtered_with_ids
-            if include_exams or not _is_exam_row(module)
-        ]
-        row_version, row_forced_selection = _select_all_controls("row_selector", included_ids)
-
-        # Persisted across reruns/filter changes under its own key (position-
-        # based `module_id`, stable for the lifetime of `all_modules` - see
-        # "module"/"course" mode's identical `grouped_modules_all`/`grouped_all`
-        # comments above for why a filtered-out selection must not be lost).
-        selected_row_ids_prev_all = set(st.session_state.get("selected_row_ids", []))
-
-        rows = []
-        row_ids_in_order: list[int] = []
-        excluded_exam_rows = 0
-        for module_id, module in filtered_with_ids:
-            if (not include_exams) and _is_exam_row(module):
-                excluded_exam_rows += 1
-                continue
-            rows.append(_module_to_row(module, module_id))
-            row_ids_in_order.append(module_id)
-
-        if excluded_exam_rows:
-            st.caption(t("guided.exams_hidden_caption", count=excluded_exam_rows))
-
-        df_choice = pd.DataFrame(rows)
-        row_desired_ids = set(row_forced_selection) if row_forced_selection is not None else selected_row_ids_prev_all
-        checked_now = _dataframe_row_selection(
-            df_choice,
-            row_ids_in_order,
-            row_desired_ids,
-            df_key=f"course_selector_df_{row_version}",
-            hide_index=True,
-            width="stretch",
-            column_config={
-                # Explicit typed columns instead of leaving these as plain
-                # text: consistent locale-aware formatting, right-alignment
-                # for the numeric column, and a narrower default width than
-                # a free-text column would get (this table gets wide fast
-                # with 12+ columns, so every column that doesn't need full
-                # text width helps keep it scannable without horizontal
-                # scrolling).
-                c("date"): st.column_config.DateColumn(c("date"), format="DD.MM.YYYY", width="small"),
-                c("start"): st.column_config.TimeColumn(c("start"), format="HH:mm", width="small"),
-                c("end"): st.column_config.TimeColumn(c("end"), format="HH:mm", width="small"),
-                c("ects"): _ects_column(df_choice),
-            },
-        )
-
-        # Merge rather than overwrite (see "module"/"course" mode's identical
-        # fix above): a row not currently visible in this table keeps
-        # whatever selection state it had before.
-        visible_ids = set(idx for idx, _ in filtered_with_ids)
-        selected_ids = (selected_row_ids_prev_all - visible_ids) | checked_now
-        st.session_state.selected_row_ids = sorted(selected_ids)
-        selected_modules = [m for idx, m in modules_with_id if idx in selected_ids]
+        selected_modules = _render_row_selection(filtered_with_ids, modules_with_id, include_exams)
 
     # Known, investigated residual limitation of the native st.dataframe row-
     # selection used by all three tables above (replaced the old data_editor/
