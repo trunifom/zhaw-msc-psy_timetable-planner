@@ -386,3 +386,83 @@ def test_ics_text_uses_real_umlauts():
     for ascii_spelling in ("Pruefung", "Persoenlicher", "Gewaehr", "Ankuendigungen"):
         assert ascii_spelling not in ics
     assert "Prüfung" in ics and "Persönlicher" in ics
+
+
+# --- calendar appearance: categories, colours, status (researched 2026-12) --------
+
+
+def _events(ics_bytes):
+    """The VEVENT blocks of an ICS payload as lists of unfolded content lines."""
+    text = _unfold(ics_bytes)
+    return [block.split("END:VEVENT")[0].splitlines() for block in text.split("BEGIN:VEVENT")[1:]]
+
+
+def _prop(event, name):
+    return next((line.split(":", 1)[1] for line in event if line.startswith(name + ":")), None)
+
+
+def test_categories_are_readable_and_name_type_and_course():
+    lesson = make_module(modulname="A1-1 Statistik", kurs_nr="A1-1", datum=date(2027, 3, 1))
+    exam = make_module(modulname="A1-1 Statistik / Prüfung", kurs_nr="A1-1", datum=date(2027, 6, 1), ist_pruefung=True)
+    by_exam = {_prop(e, "CATEGORIES").startswith("ZHAW Prüfung"): e for e in _events(generate_ics_download([lesson, exam]))}
+    assert _prop(by_exam[False], "CATEGORIES") == "ZHAW Unterricht,A1-1"
+    assert _prop(by_exam[True], "CATEGORIES") == "ZHAW Prüfung,A1-1"
+
+
+def test_every_event_has_a_css3_colour_exams_are_red_and_courses_differ():
+    from export import COURSE_COLOR_NAMES, EXAM_COLOR_NAME
+
+    rows = [make_module(modulname=f"K{i} Kurs", kurs_nr=f"K{i}-1", datum=date(2027, 3, 1)) for i in (1, 2, 10)]
+    rows.append(make_module(modulname="K1 Kurs / Prüfung", kurs_nr="K1-1", datum=date(2027, 6, 1), ist_pruefung=True))
+    events = _events(generate_ics_download(rows))
+    assert all(_prop(e, "COLOR") in COURSE_COLOR_NAMES + (EXAM_COLOR_NAME,) for e in events)
+    exam_colours = {_prop(e, "COLOR") for e in events if _prop(e, "CATEGORIES").startswith("ZHAW Prüfung")}
+    assert exam_colours == {EXAM_COLOR_NAME}
+    lesson_colours = [_prop(e, "COLOR") for e in events if _prop(e, "CATEGORIES").startswith("ZHAW Unterricht")]
+    assert len(set(lesson_colours)) == 3 and EXAM_COLOR_NAME not in lesson_colours
+
+
+def test_course_colours_follow_the_natural_order_of_the_codes_not_the_input_order():
+    from export import course_color_names
+
+    rows = [make_module(modulname="Kurs", kurs_nr=code) for code in ("A11-10", "A11-2", "A11-1")]
+    expected = course_color_names(rows)
+    assert course_color_names(list(reversed(rows))) == expected
+    assert expected["A11-1"] != expected["A11-2"] != expected["A11-10"]
+    # natural order: A11-1 < A11-2 < A11-10 gets the first three palette colours in that order
+    from export import COURSE_COLOR_NAMES
+
+    assert [expected[c] for c in ("A11-1", "A11-2", "A11-10")] == list(COURSE_COLOR_NAMES[:3])
+
+
+def test_unsure_events_are_tentative_and_certain_ones_confirmed():
+    sure = make_module(modulname="Sicher", kurs_nr="S1-1", datum=date(2027, 3, 1))
+    undated = make_module(modulname="Ohne Datum", kurs_nr="U1-1")
+    open_group = make_module(modulname="G1-1 Kurs - Gruppe A", kurs_nr="G1-1", datum=date(2027, 3, 2))
+    events = _events(generate_ics_download([sure, undated, open_group], undecided_courses=["G1-1"]))
+    status = {_prop(e, "SUMMARY"): _prop(e, "STATUS") for e in events}
+    assert status["Sicher"] == "CONFIRMED"
+    assert status["⚠ Kein Datum: Ohne Datum"] == "TENTATIVE"
+    assert status["G1-1 Kurs - Gruppe A (Gruppe offen)"] == "TENTATIVE"
+
+
+def test_exam_with_several_slots_is_tentative():
+    slots = [
+        make_module(modulname="E1 Kurs / Prüfung", kurs_nr="E1-1", datum=date(2027, 6, d), ist_pruefung=True)
+        for d in (21, 22)
+    ]
+    assert {_prop(e, "STATUS") for e in _events(generate_ics_download(slots))} == {"TENTATIVE"}
+
+
+def test_calendar_carries_name_and_colour_hints_for_the_apps_that_read_them():
+    text = _unfold(generate_ics_download([make_module(datum=date(2027, 3, 1))], calendar_name="Mein Plan"))
+    header = text.split("BEGIN:VEVENT")[0]
+    for line in ("NAME:Mein Plan", "X-WR-CALNAME:Mein Plan", "X-APPLE-CALENDAR-COLOR:#0064A6", "X-WR-CALCOLOR:#0064A6"):
+        assert line in header
+
+
+def test_outlook_reads_only_the_first_reminder_so_the_day_before_comes_first():
+    exam = make_module(modulname="E Prüfung", datum=date(2027, 6, 1), ist_pruefung=True)
+    text = _unfold(generate_ics_download([exam]))
+    triggers = [line for line in text.splitlines() if line.startswith("TRIGGER:")]
+    assert triggers == ["TRIGGER:-P1D", "TRIGGER:-PT2H"]

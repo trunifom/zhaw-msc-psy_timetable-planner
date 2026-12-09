@@ -176,6 +176,46 @@ CALENDAR_DISCLAIMER = (
 )
 
 
+# Calendar appearance. What an .ics file can do about colours is limited and
+# differs per app (researched 2026-12):
+#  - Outlook imports CATEGORIES (comma separated, parameters ignored) as
+#    categories and takes NO colour from the file; the student assigns a colour
+#    to a category once (right-click an event -> Categorize), after which every
+#    event of that category follows. Hence readable category names.
+#  - RFC 7986 COLOR (a CSS3 colour name) per event is honoured by some apps
+#    (e.g. GNOME Calendar, partly Thunderbird); others ignore it without harm.
+#  - Google Calendar takes no per-event colour from a file; the colour is a
+#    property of the whole imported calendar (X-APPLE-CALENDAR-COLOR /
+#    X-WR-CALCOLOR are the de-facto hints for it, ZHAW blue here).
+CATEGORY_EXAM = "ZHAW Prüfung"
+CATEGORY_LESSON = "ZHAW Unterricht"
+CALENDAR_COLOR_HEX = "#0064A6"  # ZHAW Blau
+EXAM_COLOR_NAME = "red"
+# CSS3 names, in the order of plan_document.COURSE_COLORS (nearest match), without red tones
+# so an exam never looks like a lesson.
+COURSE_COLOR_NAMES = (
+    "steelblue", "mediumvioletred", "seagreen", "darkorchid", "midnightblue", "chocolate", "teal",
+    "darkolivegreen", "slategray", "brown", "olivedrab", "mediumpurple", "sienna",
+)
+
+
+def _course_code(module: Any) -> str:
+    return _clean_field(getattr(module, "kurs_nr", None)) or _clean_field(getattr(module, "modul_nr", None)) or ""
+
+
+def _natural_sort_key(text: str) -> list[Any]:
+    return [int(part) if part.isdigit() else part.lower() for part in re.split("([0-9]+)", text)]
+
+
+def course_color_names(modules: Iterable) -> dict[str, str]:
+    """
+    course code -> CSS3 colour name for the calendar's COLOR property. Deterministic
+    (natural order of the codes), so the same selection always gets the same colours.
+    """
+    codes = sorted({_course_code(m) for m in modules if _course_code(m)}, key=_natural_sort_key)
+    return {code: COURSE_COLOR_NAMES[i % len(COURSE_COLOR_NAMES)] for i, code in enumerate(codes)}
+
+
 def _exam_slot_key(module: Any) -> tuple[str, str]:
     course = _clean_field(getattr(module, "kurs_nr", None)) or _clean_field(getattr(module, "modul_nr", None)) or ""
     return (course, str(getattr(module, "modulname", "") or "").strip().lower())
@@ -498,19 +538,26 @@ def generate_ics_download(
         an all-day placeholder on `fallback_date`, clearly flagged in the
         title/description so it isn't mistaken for a confirmed time.
 
-    Exams (`ist_pruefung`) are marked in the title, tagged with
-    CATEGORIES:PRUEFUNG and (when their date is known) get two reminders
-    (1 day + 2 hours before);
-    regular sessions get no VALARM so the calendar app's own default
+    Exams (`ist_pruefung`) are marked in the title, tagged with the category
+    "ZHAW Prüfung" and (when their date is known) get two reminders
+    (1 day + 2 hours before). Outlook only imports the FIRST valid VALARM of
+    an event, so the day-before reminder comes first.
+    Regular sessions get no VALARM so the calendar app's own default
     reminder applies instead of stacking notifications on top of it.
 
-    Events are emitted in chronological order and tagged with the course
-    code as an extra category so calendar apps that support per-category
-    colors (Outlook, Apple Calendar) can auto-color by course.
+    Events are emitted in chronological order. Every event carries
+      - CATEGORIES: "ZHAW Unterricht" / "ZHAW Prüfung" plus the course code, so
+        Outlook (which imports no colours) can colour by type or by course once
+        the student assigns a colour to the category;
+      - COLOR (RFC 7986): one CSS3 colour per course, red for exams, for the
+        apps that honour it (see the notes at CATEGORY_EXAM for the research);
+      - STATUS: TENTATIVE for everything the app is unsure about (group not yet
+        chosen, exam with several slots, no date), otherwise CONFIRMED.
     """
     modules = list(schedule_data)
     slot_keys = multi_slot_exam_keys(modules)
     undecided = {c for c in undecided_courses if c}
+    colors = course_color_names(modules)
 
     def _sort_key(m: Any) -> tuple:
         sort_date = getattr(m, "datum", None) or fallback_date or date.max
@@ -526,6 +573,9 @@ def generate_ics_download(
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
         f"X-WR-CALNAME:{_escape_ics_text(calendar_name)}",
+        f"NAME:{_escape_ics_text(calendar_name)}",
+        f"X-APPLE-CALENDAR-COLOR:{CALENDAR_COLOR_HEX}",
+        f"X-WR-CALCOLOR:{CALENDAR_COLOR_HEX}",
         "X-WR-TIMEZONE:Europe/Zurich",
         f"X-WR-CALDESC:{_escape_ics_text('Persönlicher Stundenplan-Export aus dem ZHAW MSc Psychology Planer. ' + CALENDAR_DISCLAIMER)}",
     ]
@@ -564,7 +614,16 @@ def generate_ics_download(
         used_uids[uid_key] = occurrence + 1
         uid = f"zhaw-{uid_key}{f'-{occurrence}' if occurrence else ''}@zhaw-planner"
 
-        event_lines = ["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{now_utc}", "SEQUENCE:0"]
+        # "Tentative" shows the event hatched/lighter in Outlook and Apple Calendar: used for
+        # everything the app is not sure about (open group, exam with several slots, no date).
+        is_tentative = group_open or NOTE_EXAM_SLOT in notes or not has_date
+        event_lines = [
+            "BEGIN:VEVENT",
+            f"UID:{uid}",
+            f"DTSTAMP:{now_utc}",
+            "SEQUENCE:0",
+            "STATUS:TENTATIVE" if is_tentative else "STATUS:CONFIRMED",
+        ]
 
         if has_date:
             dt_start_utc = _zurich_to_utc(datetime.combine(module_date, start_time))
@@ -590,10 +649,11 @@ def generate_ics_download(
                 ]
             )
 
-        categories = ["PRUEFUNG" if is_exam else "LEHRVERANSTALTUNG"]
-        course_tag = _clean_field(getattr(module, "kurs_nr", None)) or _clean_field(getattr(module, "modul_nr", None))
+        categories = [CATEGORY_EXAM if is_exam else CATEGORY_LESSON]
+        course_tag = _course_code(module)
         if course_tag:
             categories.append(course_tag)
+        color_name = EXAM_COLOR_NAME if is_exam else colors.get(course_tag, COURSE_COLOR_NAMES[0])
 
         event_lines.extend(
             [
@@ -601,6 +661,7 @@ def generate_ics_download(
                 *([f"LOCATION:{_escape_ics_text(location)}"] if location else []),
                 f"DESCRIPTION:{_escape_ics_text(description)}",
                 f"CATEGORIES:{','.join(_escape_ics_text(c) for c in categories)}",
+                f"COLOR:{color_name}",
             ]
         )
 

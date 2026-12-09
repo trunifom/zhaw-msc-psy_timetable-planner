@@ -95,7 +95,7 @@ def test_ics_export_includes_every_module(fixture_modules):
 def test_ics_export_marks_exams_with_reminder(fixture_modules):
     ics_text = generate_ics_download(fixture_modules, calendar_name="Test").decode("utf-8")
     exam_count = sum(1 for m in fixture_modules if m.ist_pruefung)
-    assert ics_text.count("CATEGORIES:PRUEFUNG") == exam_count
+    assert ics_text.count("CATEGORIES:ZHAW Prüfung,") == exam_count
     # Exams get two reminders (1 day + 2 hours before); regular sessions get none.
     assert ics_text.count("BEGIN:VALARM") == exam_count * 2
 
@@ -108,7 +108,7 @@ def test_ics_export_never_exceeds_line_length(fixture_modules):
 
 def test_ics_categories_tag_course_code_for_color_coding(fixture_modules):
     ics_text = generate_ics_download(fixture_modules, calendar_name="Test").decode("utf-8")
-    assert "CATEGORIES:LEHRVERANSTALTUNG,ZF6-1" in ics_text
+    assert "CATEGORIES:ZHAW Unterricht,ZF6-1" in ics_text
 
 
 def test_ics_uid_is_stable_across_repeated_exports(fixture_modules):

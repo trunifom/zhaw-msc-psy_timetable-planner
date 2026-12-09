@@ -999,6 +999,8 @@ def _render_calendar_howto() -> None:
         steps = ["export.howto_outlook", "export.howto_google", "export.howto_apple"]
         st.markdown("\n".join(f"- {t(key)}" for key in steps))
         st.markdown(t("export.howto_new_calendar"))
+        st.markdown(t("export.howto_colors"))
+        st.markdown(t("export.howto_tentative"))
         st.markdown(t("export.howto_update"))
 
 
