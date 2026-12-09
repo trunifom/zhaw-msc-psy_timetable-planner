@@ -35,14 +35,31 @@ if not logger.handlers:
     logger.addHandler(_handler)
 
 
+# Control characters (except line breaks, handled separately) can never appear
+# in an ICS text value; a bare CR or a Unicode line separator would otherwise
+# start a new content line, i.e. let uploaded text forge calendar properties.
+_ICS_DROP = {code: None for code in (*range(0, 9), 11, 12, *range(14, 32), 127, *range(128, 160))}
+_ICS_LINE_BREAKS = (chr(13) + chr(10), chr(13), chr(0x2028), chr(0x2029))
+
+
+def _strip_control_characters(value: Any) -> Any:
+    """Remove control characters from a text cell (other values pass through unchanged)."""
+    if not isinstance(value, str):
+        return value
+    return value.translate(_ICS_DROP)
+
+
 def _escape_ics_text(value: str) -> str:
-    """Escape text according to RFC5545 for ICS payloads."""
+    """Escape text according to RFC5545 for ICS payloads (also neutralises control characters)."""
+    text = str(value)
+    for line_break in _ICS_LINE_BREAKS:
+        text = text.replace(line_break, chr(10))
+    text = text.translate(_ICS_DROP)
     return (
-        str(value)
-        .replace("\\", "\\\\")
-        .replace(";", "\\;")
-        .replace(",", "\\,")
-        .replace("\n", "\\n")
+        text.replace(chr(92), chr(92) * 2)
+        .replace(";", chr(92) + ";")
+        .replace(",", chr(92) + ",")
+        .replace(chr(10), chr(92) + "n")
     )
 
 
@@ -375,6 +392,13 @@ def _write_schedule_sheet(writer: Any, df: pd.DataFrame, sheet_name: str) -> Non
 
     df.to_excel(writer, index=False, sheet_name=sheet_name)
     worksheet = writer.sheets[sheet_name]
+    # Text from the uploaded file that starts with "=" must stay text: openpyxl
+    # would otherwise store it as a live formula that runs when the student
+    # opens the export in Excel.
+    for row in worksheet.iter_rows():
+        for cell in row:
+            if isinstance(cell.value, str) and cell.value.startswith("="):
+                cell.data_type = "s"
     if df.empty:
         return
 
@@ -421,6 +445,8 @@ def generate_excel_download(df: pd.DataFrame) -> bytes:
     output = io.BytesIO()
     if df is None:
         df = pd.DataFrame()
+    # Control characters make openpyxl refuse the whole workbook.
+    df = df.apply(lambda column: column.map(_strip_control_characters))
 
     by_module = df
     if not df.empty and "Modul" in df.columns:
@@ -429,21 +455,14 @@ def generate_excel_download(df: pd.DataFrame) -> bytes:
         order = sorted(range(len(df)), key=lambda i: str(df.iloc[i]["Modul"]).lower())
         by_module = df.iloc[order]
 
-    # Prefer openpyxl because it is already used by pandas for Excel input,
-    # so no extra dependency is pulled in just for writing.
-    try:
-        with pd.ExcelWriter(output, engine="openpyxl") as writer:
-            _write_schedule_sheet(writer, df, "Stundenplan")
-            if not df.empty:
-                _write_schedule_sheet(writer, by_module, "Nach Modul")
-    except Exception as e:
-        # A working spreadsheet with default formatting beats no file at
-        # all, but doing this silently would hide a real bug in the primary
-        # path forever - hence the log line.
-        logger.warning(f"openpyxl-based Excel export failed, falling back to a plain writer: {e}")
-        output = io.BytesIO()
-        with pd.ExcelWriter(output) as writer:
-            df.to_excel(writer, index=False, sheet_name="Stundenplan")
+    # openpyxl is already used by pandas for Excel input, so no extra
+    # dependency is pulled in just for writing. Errors propagate to the
+    # caller (the Export tab shows a message for this format only): a
+    # "fallback" writer would hit the very same data problem anyway.
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        _write_schedule_sheet(writer, df, "Stundenplan")
+        if not df.empty:
+            _write_schedule_sheet(writer, by_module, "Nach Modul")
 
     return output.getvalue()
 

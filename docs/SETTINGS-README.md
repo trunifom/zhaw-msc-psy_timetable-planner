@@ -53,6 +53,9 @@ Funktionen später ohne Codeänderung wieder aktiviert werden können.
 | `CHART_TITLE_STYLE` | `"label" \| "headline"` | `"headline"` | Dashboard-Chart-Überschriften als neutrales Label oder als datengetriebene Aussage. |
 | `SHOW_STEP_PROGRESS_INDICATOR` | `bool` | `True` | Zeigt den benannten Schritt-Fortschritt ("1 Datei hochladen → …") unter der Schnellstart-Karte. |
 | `EXPORT_SECTION_PLACEMENT` | `"main" \| "sidebar"` | `"main"` | Export als eigener Reiter "Export" oder wie bisher in der Sidebar. |
+| `MAX_UPLOAD_ROWS` | `int` | `5000` | Höchstzahl Datenzeilen einer Kursliste (echte Listen: einige hundert). Schützt vor kleinen Dateien mit sehr vielen Zeilen. |
+| `MAX_CONFLICT_PAIRS` | `int` | `20000` | Sicherheitsventil der Konfliktsuche über die ganze hochgeladene Liste: stoppt nach so vielen Paaren. |
+| `MAX_UPLOAD_MB` | `int` | `10` | Grösste erlaubte Datei beim Upload (MB). Muss mit `maxUploadSize` in `.streamlit/config.toml` übereinstimmen (Test). |
 | `SHOW_PLAN_DOCUMENT_EXPORT` | `bool` | `False` | Zeigt im Export-Reiter zusätzlich die Planübersicht als PDF (entwickelt und getestet, noch nicht freigeschaltet). |
 
 *(Diese Tabelle wächst mit jedem weiteren Flag - siehe die einzelnen
@@ -326,3 +329,8 @@ typische Woche als Raster, Überschneidungen, alle Termine nach Kalenderwoche).
 `tests/test_pdf_writer.py`), wird aber bewusst noch nicht angezeigt.
 Einschalten: Flag auf `True` setzen, sonst ist nichts zu ändern.
 
+## `MAX_UPLOAD_MB`
+
+**Was:** Maximale Dateigrösse einer hochgeladenen Kursliste in Megabyte (Default `10`; Streamlit selbst würde 200 MB zulassen). Echte ZHAW-Listen sind deutlich kleiner als 1 MB.
+
+**Zweifach durchgesetzt:** (1) von Streamlit über `[server] maxUploadSize` in `.streamlit/config.toml` - das Upload-Feld zeigt dann "Limit 10MB per file"; (2) von der App selbst in `data_loader.validate_upload()`, weil die Config-Datei nur beim Start aus dem Repo-Stammordner gelesen wird. `tests/test_upload_guard.py` prüft, dass beide Werte gleich sind. Beim Ändern immer beide anpassen.

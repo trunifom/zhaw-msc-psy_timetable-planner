@@ -73,6 +73,10 @@ class DataLoaderError(Exception):
         self.i18n_key = i18n_key
         self.i18n_kwargs = i18n_kwargs
 
+class UploadRejectedError(DataLoaderError):
+    """Raised when an uploaded file is refused before parsing (size, type, suspicious content)."""
+    pass
+
 class MissingColumnError(DataLoaderError):
     """Raised when critical columns are missing from the uploaded dataset."""
     pass
@@ -80,6 +84,150 @@ class MissingColumnError(DataLoaderError):
 class DataSanitizationError(DataLoaderError):
     """Raised when the data cannot be coerced into the required formats."""
     pass
+
+# ==========================================
+# 2b. UPLOAD GUARD
+# ==========================================
+# Checked on the raw bytes BEFORE pandas/openpyxl touch them: Streamlit's own
+# `server.maxUploadSize` (.streamlit/config.toml) is only picked up when the
+# app is launched from the repo root, so the limit is enforced here as well.
+
+ALLOWED_UPLOAD_EXTENSIONS = (".csv", ".xlsx")
+_ZIP_MAGIC = b"PK\x03\x04"
+_MAX_ZIP_ENTRIES = 500
+_MAX_COMPRESSION_RATIO = 200  # a real spreadsheet compresses ~5-20x; 200x+ is a zip bomb pattern
+_UNCOMPRESSED_FACTOR = 10  # decompressed size may be at most 10x the upload limit
+
+
+def validate_upload(filename: str, data: bytes, max_bytes: int) -> str:
+    """
+    Check an uploaded file's raw `data` and return its normalized extension
+    (".csv" or ".xlsx"). Raises UploadRejectedError (with an i18n key, so the
+    message is shown in the UI language) for: empty file, more than
+    `max_bytes`, unsupported type (incl. legacy .xls, which needs a library
+    this project does not ship), a file whose content does not match its
+    extension, and zip bombs (too many entries, extreme compression ratio or
+    huge decompressed size inside the .xlsx).
+    """
+    import io
+    import zipfile
+
+    name = str(filename or "")
+    extension = Path(name).suffix.lower()
+    if extension not in ALLOWED_UPLOAD_EXTENSIONS:
+        raise UploadRejectedError(
+            f"Unsupported file type: {extension or '(none)'}", i18n_key="upload.error_file_type"
+        )
+    if not data:
+        raise UploadRejectedError("Uploaded file is empty.", i18n_key="upload.error_empty")
+    if len(data) > max_bytes:
+        raise UploadRejectedError(
+            f"File too large: {len(data)} bytes (limit {max_bytes}).",
+            i18n_key="upload.error_too_large",
+            size_mb=round(len(data) / (1024 * 1024), 1),
+            max_mb=max_bytes // (1024 * 1024),
+        )
+
+    if extension == ".csv":
+        if b"\x00" in data[:8192]:
+            raise UploadRejectedError("CSV file contains binary data.", i18n_key="upload.error_not_csv")
+        return extension
+
+    if not data.startswith(_ZIP_MAGIC):
+        raise UploadRejectedError("File is not a valid .xlsx workbook.", i18n_key="upload.error_not_excel")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > _MAX_ZIP_ENTRIES:
+                raise UploadRejectedError("Too many entries in workbook.", i18n_key="upload.error_suspicious")
+            total = 0
+            for entry in entries:
+                total += entry.file_size
+                if entry.compress_size and entry.file_size / entry.compress_size > _MAX_COMPRESSION_RATIO and entry.file_size > 1024 * 1024:
+                    raise UploadRejectedError("Suspicious compression ratio.", i18n_key="upload.error_suspicious")
+            if total > max_bytes * _UNCOMPRESSED_FACTOR:
+                raise UploadRejectedError("Workbook expands to too much data.", i18n_key="upload.error_suspicious")
+            if "xl/workbook.xml" not in archive.namelist():
+                raise UploadRejectedError("File is not a valid .xlsx workbook.", i18n_key="upload.error_not_excel")
+    except zipfile.BadZipFile as exc:
+        raise UploadRejectedError("File is not a valid .xlsx workbook.", i18n_key="upload.error_not_excel") from exc
+    return extension
+
+
+# Characters that have no place in a course list and break downstream
+# formats: C0/C1 control codes (they make openpyxl refuse the cell and let a
+# bare CR forge an extra line in an ICS file) and the Unicode line/paragraph
+# separators. Line breaks and tabs inside a cell become a plain space.
+_TEXT_TRANSLATION = {
+    **{code: None for code in (*range(0, 9), 11, 12, *range(14, 32), 127, *range(128, 160))},
+    **{code: " " for code in (9, 10, 13, 0x2028, 0x2029)},
+}
+
+
+def clean_text(value: Any) -> Any:
+    """Strip control characters from a text cell (non-strings are returned unchanged)."""
+    if not isinstance(value, str):
+        return value
+    return value.translate(_TEXT_TRANSLATION)
+
+
+def ensure_row_limit(df: pd.DataFrame, max_rows: int) -> pd.DataFrame:
+    """
+    Reject a parsed file with more than `max_rows` data rows. The byte limit
+    alone does not bound the work: a 40 KB workbook can hold thousands of
+    rows, and conflict detection is quadratic in the number of rows. A real
+    ZHAW course list has a few hundred.
+    """
+    if len(df) > max_rows:
+        raise UploadRejectedError(
+            f"Too many rows: more than {max_rows}.",
+            i18n_key="upload.error_too_many_rows",
+            max_rows=max_rows,
+        )
+    return df
+
+
+_CSV_DELIMITERS = ";," + chr(9)
+
+
+def read_csv_bytes(data: bytes, max_rows: int) -> pd.DataFrame:
+    """
+    Parse CSV `data` the way Swiss/German Excel writes it: UTF-8 (with or
+    without BOM), UTF-16 (Excel's "Unicode text") or cp1252 (Excel's "CSV"
+    on Windows), separated by ';', tab or ','. At most `max_rows` + 1 rows
+    are read, so an oversized file is rejected without parsing all of it.
+    """
+    import codecs
+    import csv
+    import io
+
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        encodings = ("utf-16",)
+    else:
+        encodings = ("utf-8-sig", "cp1252")
+    text = None
+    for encoding in encodings:
+        try:
+            text = data.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        raise UploadRejectedError("CSV encoding not recognised.", i18n_key="upload.error_csv_encoding")
+
+    sample = text[:8192]
+    try:
+        separator = csv.Sniffer().sniff(sample, delimiters=_CSV_DELIMITERS).delimiter
+    except csv.Error:
+        # No clear pattern: take whichever candidate is most frequent in the header line.
+        header_line = sample.splitlines()[0] if sample.splitlines() else ""
+        separator = max(_CSV_DELIMITERS, key=header_line.count)
+    try:
+        df = pd.read_csv(io.StringIO(text), sep=separator, nrows=max_rows + 1)
+    except pd.errors.EmptyDataError as exc:
+        raise UploadRejectedError("CSV file has no data.", i18n_key="upload.error_no_rows") from exc
+    return ensure_row_limit(df, max_rows)
+
 
 # ==========================================
 # 3. CONSTANTS & MAPPINGS
@@ -499,11 +647,15 @@ def _sanitize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
         for col in string_cols:
             if col in df.columns:
                 df[col] = df[col].fillna("N/A").astype(str)
-                df[col] = df[col].apply(lambda x: x.strip() if isinstance(x, str) else x)
+                df[col] = df[col].apply(lambda x: clean_text(x).strip() if isinstance(x, str) else x)
 
         # Ensure ECTS is numeric, coercion forces invalid parsing to NaN, then fill with 0
         if "ects" in df.columns:
-            df["ects"] = pd.to_numeric(df["ects"], errors="coerce").fillna(0).astype(int)
+            # "6,0" (decimal comma) and "6 ECTS" are common in hand-edited
+            # lists; 2.5 is rounded, not truncated.
+            ects_text = df["ects"].astype(str).str.extract(r"([0-9]+(?:[.,][0-9]+)?)", expand=False)
+            ects_text = ects_text.str.replace(",", ".", regex=False)
+            df["ects"] = pd.to_numeric(ects_text, errors="coerce").fillna(0).round().astype(int)
 
         # Standardize time strings (ensures format like "HH:MM")
         # Removing any random whitespace that might break datetime parsing

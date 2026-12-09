@@ -928,7 +928,11 @@ class _FakeUpload:
 
         self.name = name
         self.file_id = "fake-id"
+        self._payload = payload
         self._buf = io.BytesIO(payload)
+
+    def getvalue(self):
+        return self._payload
 
     def read(self, *args):
         return self._buf.read(*args)

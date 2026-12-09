@@ -13,7 +13,7 @@ functions was removed - it was never imported by anything.)
 """
 
 from datetime import time
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
 from models import ZHAWModule
 
@@ -108,62 +108,98 @@ def is_same_course(left: ZHAWModule, right: ZHAWModule) -> bool:
     return bool(getattr(left, "ist_pruefung", False)) == bool(getattr(right, "ist_pruefung", False))
 
 
-def find_time_conflicts(modules: Iterable[ZHAWModule]) -> list[tuple[ZHAWModule, ZHAWModule]]:
+def find_time_conflicts(
+    modules: Iterable[ZHAWModule], max_pairs: int | None = None
+) -> list[tuple[ZHAWModule, ZHAWModule]]:
     """
     Detect overlapping modules (same date, or same weekday if undated).
     Rows of the SAME course (see is_same_course) are never paired.
 
-    This is an O(n^2) pairwise comparison - deliberately simple, since a
-    student's selected schedule is at most a few hundred rows, so the
-    quadratic cost is negligible and clarity/correctness matters far more
-    here than algorithmic cleverness.
+    Rows are bucketed by weekday (two rows can only clash on the same
+    weekday, dated or not) and swept in start-time order, so only rows that
+    actually overlap in time are ever compared - a sweep instead of the
+    former all-pairs loop, which became unusable for very large uploads.
+    The result order is unchanged: pairs sorted by the position of their
+    rows in `modules`, the earlier row first.
+
+    `max_pairs` (default: unlimited) stops the search once that many pairs
+    were found - a safety valve so a degenerate list (thousands of rows all
+    at the same time) cannot fill memory with millions of pairs.
 
     Returns:
         list[tuple[ZHAWModule, ZHAWModule]]: Pairs of conflicting modules,
         each pair reported at most once (see `seen_pairs` below).
     """
     module_list = list(modules or [])
-    conflicts: list[tuple[ZHAWModule, ZHAWModule]] = []
     # Tracks signature pairs already reported, so that if the same
     # logical clash is reachable via more than one (i, j) index combination
     # it still only ends up once in the result.
     seen_pairs: set[frozenset] = set()
+    found: list[tuple[int, int]] = []
 
-    for i, left in enumerate(module_list):
-        left_start = _to_minutes(left.startzeit)
-        left_end = _to_minutes(left.endzeit)
-        left_signature = _semantic_signature(left)
+    starts = [_to_minutes(m.startzeit) for m in module_list]
+    ends = [_to_minutes(m.endzeit) for m in module_list]
+    signatures = [_semantic_signature(m) for m in module_list]
 
-        # Only compare against modules *after* this one in the list - every
-        # (left, right) pair is thus considered exactly once, and a module
-        # never gets checked against itself.
-        for right in module_list[i + 1 :]:
-            if not _same_occurrence(left, right):
-                continue
-            if is_same_course(left, right):
-                continue  # groups/sessions of one course never conflict with each other
+    # Two rows can only clash when they are on the same DATE (both dated) or,
+    # if at least one has no date, on the same WEEKDAY (see _same_occurrence).
+    # Hence two kinds of buckets: one per date, and one per weekday in which
+    # only pairs involving an undated row are of interest.
+    by_date: dict[Any, list[int]] = {}
+    by_weekday: dict[str, list[int]] = {}
+    for index, module in enumerate(module_list):
+        day = getattr(module, "datum", None)
+        if day is not None:
+            by_date.setdefault(day, []).append(index)
+        by_weekday.setdefault(_weekday_key(module), []).append(index)
 
-            right_signature = _semantic_signature(right)
-            if left_signature == right_signature:
-                continue  # identical row (duplicate data), not a real conflict
-
-            right_start = _to_minutes(right.startzeit)
-            right_end = _to_minutes(right.endzeit)
-
-            # Half-open interval overlap test: [a,b) and [c,d) overlap iff
-            # a < d and c < b. Using half-open intervals means a module
-            # ending exactly when another starts (e.g. 10:00-12:00 and
-            # 12:00-14:00) is correctly NOT flagged as a conflict.
-            if left_start < right_end and right_start < left_end:
-                # frozenset instead of sorted(): signatures start with the
-                # date, which is None for undated rows - comparing None with
-                # a date raised a TypeError when a dated and an undated row
-                # (matched by weekday) overlapped.
-                pair_key = frozenset((left_signature, right_signature))
-                if pair_key in seen_pairs:
+    def sweep(indices: list[int], needs_undated: bool) -> bool:
+        """Collect the conflicts among one weekday's rows; False once `max_pairs` is reached."""
+        indices.sort(key=lambda idx: (starts[idx], idx))
+        for position, first in enumerate(indices):
+            for second in indices[position + 1 :]:
+                # Sorted by start: once a row starts at/after `first` ends,
+                # neither it nor any later row can overlap `first`.
+                # Half-open intervals: [a,b) and [c,d) overlap iff a < d and
+                # c < b, so a module ending exactly when another starts
+                # (10:00-12:00 / 12:00-14:00) is correctly NOT a conflict.
+                if starts[second] >= ends[first]:
+                    break
+                left_index, right_index = (first, second) if first < second else (second, first)
+                left, right = module_list[left_index], module_list[right_index]
+                if needs_undated and getattr(left, "datum", None) is not None and getattr(right, "datum", None) is not None:
+                    continue  # two dated rows are handled by the per-date buckets
+                if not _same_occurrence(left, right):
                     continue
-                seen_pairs.add(pair_key)
-                conflicts.append((left, right))
+                if is_same_course(left, right):
+                    continue  # groups/sessions of one course never conflict with each other
+                if signatures[left_index] == signatures[right_index]:
+                    continue  # identical row (duplicate data), not a real conflict
+                found.append((left_index, right_index))
+                if max_pairs is not None and len(found) >= max_pairs:
+                    return False
+        return True
+
+    for indices in by_date.values():
+        if not sweep(indices, needs_undated=False):
+            break
+    else:
+        for indices in by_weekday.values():
+            if not sweep(indices, needs_undated=True):
+                break
+
+    found.sort()
+    conflicts: list[tuple[ZHAWModule, ZHAWModule]] = []
+    for left_index, right_index in found:
+        # frozenset instead of sorted(): signatures start with the
+        # date, which is None for undated rows - comparing None with
+        # a date raised a TypeError when a dated and an undated row
+        # (matched by weekday) overlapped.
+        pair_key = frozenset((signatures[left_index], signatures[right_index]))
+        if pair_key in seen_pairs:
+            continue
+        seen_pairs.add(pair_key)
+        conflicts.append((module_list[left_index], module_list[right_index]))
 
     return conflicts
 

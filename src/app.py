@@ -35,7 +35,7 @@ import base64
 import io
 from functools import lru_cache
 from html import escape
-from typing import List, Tuple, Any, Optional
+from typing import Any, Callable, List, Optional, Tuple
 from datetime import date, timedelta
 from contextlib import contextmanager
 from urllib.parse import quote
@@ -89,7 +89,14 @@ if not logger.handlers:
 # Python traceback - we want a friendly Streamlit error and a controlled
 # st.stop() later in main(). MODULES_AVAILABLE is checked there.
 try:
-    from data_loader import load_schedule_from_dataframe, DataLoaderError
+    from data_loader import (
+        DataLoaderError,
+        UploadRejectedError,
+        ensure_row_limit,
+        load_schedule_from_dataframe,
+        read_csv_bytes,
+        validate_upload,
+    )
     from scheduler import find_time_conflicts, find_critical_first_session_conflicts, is_same_course
     from models import ZHAWModule
     from export import prepare_timetable_for_export, generate_excel_download, generate_ics_download, multi_slot_exam_keys
@@ -1226,6 +1233,17 @@ def _format_user_facing_error(exc: Exception) -> str:
     return str(exc)
 
 
+def _clamp_session_date(key: str, lower: Optional[date], upper: Optional[date]) -> None:
+    """Pull the date stored under `key` back into [lower, upper] (a bound of None is open)."""
+    value = st.session_state.get(key)
+    if not isinstance(value, date):
+        return
+    if lower is not None and value < lower:
+        st.session_state[key] = lower
+    elif upper is not None and value > upper:
+        st.session_state[key] = upper
+
+
 def _recompute_combined_modules() -> None:
     """
     Rebuild the derived st.session_state.processed_modules (main + Zusatz)
@@ -1240,7 +1258,9 @@ def _recompute_combined_modules() -> None:
         + list(st.session_state.get("processed_modules_zusatz") or [])
     )
     st.session_state.variant_overrides = _family_variant_overrides(st.session_state.processed_modules)
-    st.session_state.conflicts = find_time_conflicts(st.session_state.processed_modules)
+    st.session_state.conflicts = find_time_conflicts(
+        st.session_state.processed_modules, max_pairs=settings.MAX_CONFLICT_PAIRS
+    )
 
 
 def handle_file_upload(uploaded_file: Any, ist_zusatzmodul: bool = False) -> None:
@@ -1286,44 +1306,54 @@ def handle_file_upload(uploaded_file: Any, ist_zusatzmodul: bool = False) -> Non
     raw_data_key = "raw_data_zusatz" if ist_zusatzmodul else "raw_data"
     modules_key = "processed_modules_zusatz" if ist_zusatzmodul else "processed_modules_main"
     file_id_key = "raw_data_zusatz_file_id" if ist_zusatzmodul else "raw_data_file_id"
+    failed_key = _upload_failure_key(ist_zusatzmodul)
 
     try:
-        # Determine file type and parse accordingly
-        if uploaded_file.name.endswith('.csv'):
-            df = pd.read_csv(uploaded_file)
-            st.session_state[raw_data_key] = df
-            st.session_state[file_id_key] = uploaded_file.file_id
-            load_stats: dict = {}
-            st.session_state[modules_key] = load_schedule_from_dataframe(
-                df, ist_zusatzmodul=ist_zusatzmodul, stats=load_stats
+        # Refuse oversized/suspicious/unsupported files BEFORE parsing them
+        # (see data_loader.validate_upload): the size limit must hold even
+        # when Streamlit's own server.maxUploadSize was not picked up.
+        raw_bytes = uploaded_file.getvalue()
+        extension = validate_upload(uploaded_file.name, raw_bytes, settings.MAX_UPLOAD_MB * 1024 * 1024)
+        max_rows = settings.MAX_UPLOAD_ROWS
+
+        # Everything is parsed into locals first and committed to the session
+        # in ONE step below - so a file that fails half-way can never leave
+        # a mix of the old and the new upload behind.
+        load_stats: dict = {}
+        sheet_name = None
+        if extension == ".csv":
+            raw_df = read_csv_bytes(raw_bytes, max_rows)
+            processed_modules = load_schedule_from_dataframe(
+                raw_df, ist_zusatzmodul=ist_zusatzmodul, stats=load_stats
             )
-            _recompute_combined_modules()
-            st.session_state.selected_modules = []
-            st.session_state.selected_module_keys = []
-            st.session_state.excluded_module_components = []
-            st.session_state.selected_course_bases = []
-            st.session_state.selected_row_ids = []
-            st.toast(t("upload.success"), icon=":material/check_circle:")
-            _warn_if_rows_dropped(load_stats)
-            _warn_if_dates_missing(st.session_state[modules_key])
-            return
-        elif uploaded_file.name.endswith(('.xls', '.xlsx')):
-            xls = pd.ExcelFile(uploaded_file)
+            if not processed_modules:
+                raise DataLoaderError("The file contains no data rows.", i18n_key="upload.error_no_rows")
+        else:  # ".xlsx" - validate_upload() lets nothing else through
+            xls = pd.ExcelFile(io.BytesIO(raw_bytes))
             last_error: Exception | None = None
+            raw_df = None
+            processed_modules = []
 
             # Try every sheet in order, header=None so data_loader can locate
             # the real header row itself (see docstring above). We stop at
             # the first sheet that yields a valid schedule.
-            for sheet_name in xls.sheet_names:
-                candidate_df = pd.read_excel(xls, sheet_name=sheet_name, header=None)
+            for candidate_name in xls.sheet_names:
+                candidate_df = pd.read_excel(xls, sheet_name=candidate_name, header=None, nrows=max_rows + 1)
                 if candidate_df.empty:
                     continue
+                ensure_row_limit(candidate_df, max_rows)
 
                 try:
                     load_stats = {}
-                    processed_modules = load_schedule_from_dataframe(
+                    candidate_modules = load_schedule_from_dataframe(
                         candidate_df, ist_zusatzmodul=ist_zusatzmodul, stats=load_stats
                     )
+                    if not candidate_modules:
+                        raise DataLoaderError(
+                            "The sheet contains no data rows.", i18n_key="upload.error_no_rows"
+                        )
+                except UploadRejectedError:
+                    raise
                 except Exception as err:
                     # This sheet didn't contain a valid schedule (e.g. it's a
                     # notes/legend sheet) - remember the error in case ALL
@@ -1332,72 +1362,93 @@ def handle_file_upload(uploaded_file: Any, ist_zusatzmodul: bool = False) -> Non
                     # multi-sheet workbook is expected, normal behavior, not
                     # a problem in itself - only worth escalating if *every*
                     # sheet fails (see the "raise last_error" below).
-                    logger.info(f"Sheet '{sheet_name}' did not contain a valid schedule: {err}")
+                    logger.info(f"Sheet '{candidate_name}' did not contain a valid schedule: {err}")
                     last_error = err
                     continue
 
-                st.session_state[raw_data_key] = candidate_df
-                st.session_state[file_id_key] = uploaded_file.file_id
-                st.session_state[modules_key] = processed_modules
-                _recompute_combined_modules()
-                st.session_state.selected_modules = []
-                st.session_state.selected_module_keys = []
-                st.session_state.excluded_module_components = []
-                st.session_state.selected_course_bases = []
-                st.session_state.selected_row_ids = []
-                st.toast(t("upload.success_sheet", sheet_name=sheet_name), icon=":material/check_circle:")
-                _warn_if_rows_dropped(load_stats)
-                _warn_if_dates_missing(st.session_state[modules_key])
-                return
+                raw_df, processed_modules, sheet_name = candidate_df, candidate_modules, candidate_name
+                break
 
-            # No sheet could be parsed into the required schema.
-            if last_error is not None:
-                raise last_error
-            # `i18n_key=` (not a pre-translated `message=`) matches the
-            # convention every other DataLoaderError raise in this codebase
-            # follows (see data_loader.py's raises) - `message` stays a
-            # stable English string for server-side logging/str(exc), while
-            # `_format_user_facing_error()` picks up `i18n_key` first and
-            # shows the translation matching the CURRENT UI language. Passing
-            # `t("upload.no_sheet")` directly as `message` (the previous
-            # version) worked today only because it's displayed immediately
-            # in the same rerun, but was inconsistent with the rest of the
-            # codebase and would show the wrong language if ever logged/
-            # displayed after a language switch.
-            raise DataLoaderError("No readable worksheet found in the uploaded file.", i18n_key="upload.no_sheet")
+            if raw_df is None:
+                # No sheet could be parsed into the required schema.
+                if last_error is not None:
+                    raise last_error
+                # `i18n_key=` (not a pre-translated `message=`): `message`
+                # stays a stable English string for logging, while
+                # `_format_user_facing_error()` shows the translation matching
+                # the CURRENT UI language.
+                raise DataLoaderError("No readable worksheet found in the uploaded file.", i18n_key="upload.no_sheet")
+
+        # Success: commit raw data, modules, file id and a fresh selection.
+        st.session_state[raw_data_key] = raw_df
+        st.session_state[file_id_key] = uploaded_file.file_id
+        st.session_state[modules_key] = processed_modules
+        st.session_state.pop(failed_key, None)
+        _recompute_combined_modules()
+        _reset_selection_state()
+        if sheet_name is not None:
+            st.toast(t("upload.success_sheet", sheet_name=sheet_name), icon=":material/check_circle:")
         else:
-            st.error(t("upload.unsupported"))
-            return
+            st.toast(t("upload.success"), icon=":material/check_circle:")
+        _warn_if_rows_dropped(load_stats)
+        _warn_if_dates_missing(processed_modules)
 
-    except DataLoaderError as dle:
-        # Expected, user-caused problem (wrong/unsuitable file: missing
-        # columns, nothing parseable, ...). Previously fell through to the
-        # generic branch below and was shown as an "unexpected error" with
-        # a full ERROR traceback in the log - misleading for the student
-        # and noisy for whoever reads the log.
-        logger.warning(f"Upload rejected: {dle}")
-        st.error(t("upload.known_error", error=_format_user_facing_error(dle)))
-    except ValueError as ve:
-        # Catches both a raw pandas parser error (e.g. a malformed CSV -
-        # pandas.errors.ParserError subclasses ValueError) and, in principle,
-        # a pydantic.ValidationError that escaped data_loader (it also
-        # subclasses ValueError) - though the latter shouldn't normally
-        # happen since load_schedule_from_dataframe() already catches
-        # per-row ValidationErrors itself. WARNING, not ERROR: this is a
-        # data-quality problem in the *user's* file, not an app bug - but
-        # still worth a server-side record in case the same file keeps
-        # coming back as a support question.
-        logger.warning(f"Upload rejected due to a data validation error: {ve}")
-        st.error(t("upload.validation_error", error=_format_user_facing_error(ve)))
+    except Exception as exc:
+        # A rejected file must never be presented as loaded: drop whatever
+        # this slot held before (it would otherwise sit under the new file's
+        # name) and remember the failure by file id, so the message survives
+        # the next rerun without re-parsing the file every time.
+        _clear_upload_slot(ist_zusatzmodul)
+        st.session_state[failed_key] = (uploaded_file.file_id, exc)
+        _show_upload_error(exc)
+
+
+def _upload_failure_key(ist_zusatzmodul: bool) -> str:
+    return "upload_failure_zusatz" if ist_zusatzmodul else "upload_failure_main"
+
+
+def _reset_selection_state() -> None:
+    """Forget every selection made against the previous dataset (a new/removed upload invalidates it)."""
+    st.session_state.selected_modules = []
+    st.session_state.selected_module_keys = []
+    st.session_state.excluded_module_components = []
+    st.session_state.selected_course_bases = []
+    st.session_state.selected_row_ids = []
+
+
+def _clear_upload_slot(ist_zusatzmodul: bool) -> None:
+    """Empty the main or Zusatz upload slot and recombine; the selection is reset with it."""
+    suffix = "_zusatz" if ist_zusatzmodul else ""
+    main_suffix = "_zusatz" if ist_zusatzmodul else "_main"
+    st.session_state[f"raw_data{suffix}"] = None
+    st.session_state[f"raw_data{suffix}_file_id"] = None
+    st.session_state[f"processed_modules{main_suffix}"] = []
+    _recompute_combined_modules()
+    _reset_selection_state()
+
+
+def _show_upload_error(exc: BaseException) -> None:
+    """
+    Render the message for a failed upload, matching the failure type:
+    expected, user-caused problems (wrong/unsuitable file) are logged at
+    WARNING without a traceback; anything else is an app bug (ERROR + traceback).
+    """
+    if isinstance(exc, UploadRejectedError):
+        logger.warning(f"Upload rejected: {exc}")
+        st.error(_format_user_facing_error(exc))
+    elif isinstance(exc, DataLoaderError):
+        logger.warning(f"Upload rejected: {exc}")
+        st.error(t("upload.known_error", error=_format_user_facing_error(exc)))
+    elif isinstance(exc, ValueError):
+        # A raw pandas parser error (pandas.errors.ParserError subclasses
+        # ValueError) or a pydantic.ValidationError that escaped data_loader:
+        # a data-quality problem in the user's file, not an app bug.
+        logger.warning(f"Upload rejected due to a data validation error: {exc}")
+        st.error(t("upload.validation_error", error=_format_user_facing_error(exc)))
         st.info(t("upload.validation_hint"))
-    except Exception as e:
-        # Catch unforeseen errors (e.g., corrupted file). Unlike the
-        # ValueError branch above, this is by definition a case we didn't
-        # anticipate, so logger.exception() (full traceback, not just the
-        # message) is what actually gives a developer a chance to diagnose
-        # it - the short message shown in the UI alone rarely does.
-        logger.exception("Unexpected error while processing an uploaded file.")
-        st.error(t("upload.unexpected_error", error=_format_user_facing_error(e)))
+    else:
+        logger.error("Unexpected error while processing an uploaded file.", exc_info=exc)
+        st.error(t("upload.unexpected_error"))
 
 
 def _warn_if_rows_dropped(stats: dict) -> None:
@@ -1500,48 +1551,74 @@ def render_export_section(modules: List) -> None:
 
     try:
         with st.spinner(t("export.spinner")):
-            # 1. Business logic lives in export.py / plan_document.py
+            # 1. Business logic lives in export.py / plan_document.py. Each
+            # format is built on its own: one that fails (e.g. an odd
+            # character in the data) must not take the others down with it.
             undecided_courses = _undecided_group_courses(modules, st.session_state.get("processed_modules") or [])
             summary = build_plan_summary_for_selection(modules)
-            export_data = prepare_timetable_for_export(modules, undecided_courses=undecided_courses)
-            excel_bytes = generate_excel_download(export_data)
             semester_start, _semester_end = _semester_date_bounds(
                 st.session_state.get("processed_modules") or modules
             )
-            ics_bytes = generate_ics_download(
-                modules,
-                calendar_name=t("export.calendar_name"),
-                fallback_date=semester_start,
-                undecided_courses=undecided_courses,
+            ics_bytes = _build_export_file(
+                "ICS",
+                lambda: generate_ics_download(
+                    modules,
+                    calendar_name=t("export.calendar_name"),
+                    fallback_date=semester_start,
+                    undecided_courses=undecided_courses,
+                ),
+            )
+            excel_bytes = _build_export_file(
+                "Excel",
+                lambda: generate_excel_download(
+                    prepare_timetable_for_export(modules, undecided_courses=undecided_courses)
+                ),
             )
             pdf_bytes = (
-                generate_plan_pdf(summary, title=t("export.pdf_title"))
+                _build_export_file("PDF", lambda: generate_plan_pdf(summary, title=t("export.pdf_title")))
                 if settings.SHOW_PLAN_DOCUMENT_EXPORT
                 else None
             )
 
         _render_export_overview(summary)
 
+        # Warnings first, THEN the downloads: a student who clicks straight
+        # on the download button must already have seen them.
+        if undecided_courses:
+            st.warning(t("export.groups_undecided_warning", courses=", ".join(undecided_courses)))
+        modules_without_date = sum(1 for m in modules if getattr(m, "datum", None) is None)
+        if modules_without_date:
+            st.warning(t("export.ics_missing_dates", count=modules_without_date))
+        if summary.slot_exam_courses:
+            st.caption(t("export.exam_slots_note", courses=", ".join(summary.slot_exam_courses)))
+
         # 2. Downloads - calendar first: it is what most students want.
         st.markdown(f"**{t('export.downloads_heading')}**")
-        st.download_button(
-            label=t("export.download_ics"),
-            data=ics_bytes,
-            file_name="ZHAW_Planner_Export.ics",
-            mime="text/calendar",
-            help=t("export.download_ics_help"),
-            type="primary",
-            key="download_ics",
-        )
-        st.caption(t("export.ics_import_hint"))
-        st.download_button(
-            label=t("export.download_excel"),
-            data=excel_bytes,
-            file_name="ZHAW_Planner_Export.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            help=t("export.download_excel_help"),
-            key="download_excel",
-        )
+        if ics_bytes is not None:
+            st.download_button(
+                label=t("export.download_ics"),
+                data=ics_bytes,
+                file_name="ZHAW_Planner_Export.ics",
+                mime="text/calendar",
+                help=t("export.download_ics_help"),
+                type="primary",
+                key="download_ics",
+            )
+            st.caption(t("export.ics_import_hint"))
+            st.caption(t("export.ics_summary", count=len(modules)))
+        else:
+            st.error(t("export.error_format", format="ICS"))
+        if excel_bytes is not None:
+            st.download_button(
+                label=t("export.download_excel"),
+                data=excel_bytes,
+                file_name="ZHAW_Planner_Export.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                help=t("export.download_excel_help"),
+                key="download_excel",
+            )
+        else:
+            st.error(t("export.error_format", format="Excel"))
         if pdf_bytes is not None:
             st.download_button(
                 label=t("export.download_pdf"),
@@ -1551,22 +1628,23 @@ def render_export_section(modules: List) -> None:
                 help=t("export.download_pdf_help"),
                 key="download_pdf",
             )
-
-        if undecided_courses:
-            st.warning(t("export.groups_undecided_warning", courses=", ".join(undecided_courses)))
-        if summary.slot_exam_courses:
-            st.caption(t("export.exam_slots_note", courses=", ".join(summary.slot_exam_courses)))
-        modules_without_date = sum(1 for m in modules if getattr(m, "datum", None) is None)
-        st.caption(t("export.ics_summary", count=len(modules)))
-        if modules_without_date:
-            st.warning(t("export.ics_missing_dates", count=modules_without_date))
+        elif settings.SHOW_PLAN_DOCUMENT_EXPORT:
+            st.error(t("export.error_format", format="PDF"))
     except Exception as e:
-        # A failure here means a student's selection can't be downloaded at
-        # all - always unexpected (the export functions are meant to handle
-        # any valid module list) and worth a full traceback, not just the
-        # message, to actually track down.
+        # Reaching here means even the recap could not be built - always
+        # unexpected, so a full traceback is logged (not just the message).
+        # The student only gets a generic message, never the exception text.
         logger.exception(f"Export failed for {len(modules)} selected module(s).")
-        st.error(t("export.error", error=_format_user_facing_error(e)))
+        st.error(t("export.error"))
+
+
+def _build_export_file(label: str, builder: Callable[[], bytes]) -> bytes | None:
+    """Run one export builder; on failure log the traceback and return None (the caller shows the error)."""
+    try:
+        return builder()
+    except Exception:
+        logger.exception(f"Export file ({label}) could not be built.")
+        return None
 
 
 def _weekday_label(module: Any) -> str:
@@ -2970,8 +3048,8 @@ def _selected_course_variants(
 def _undecided_group_courses(selected_modules: List[Any], all_modules: List[Any]) -> list[str]:
     """
     Kurs-Nr of every selected course that is offered in 2+ groups while the
-    student has ALL of those groups selected, i.e. has not (yet) narrowed
-    down to their own group. Their sessions are all part of the selection,
+    student has ALL groups of at least one kind of choice selected, i.e. has
+    not (yet) narrowed down to their own group. Their sessions are all part of the selection,
     so weekly hours/busiest-day figures and the export include every group
     although only one is attended in reality.
     """
@@ -2982,10 +3060,16 @@ def _undecided_group_courses(selected_modules: List[Any], all_modules: List[Any]
         dims = _component_group_dimensions(rows)
         if not dims:
             continue
-        if all(
-            any(id(m) in selected_ids and (dim, value) in _variant_parts(m) for m in rows)
+        # Undecided as soon as ONE kind of choice (e.g. the Supervisionsgruppe)
+        # still has every option selected - even if another one (the
+        # Halbklasse) is already narrowed down: the export would silently
+        # contain every group of the open one.
+        if any(
+            all(
+                any(id(m) in selected_ids and (dim, value) in _variant_parts(m) for m in rows)
+                for value in values
+            )
             for dim, values in dims.items()
-            for value in values
         ):
             result.append(identity[1])
     return result
@@ -4993,6 +5077,11 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
             if semester_start and "absence_start" not in st.session_state:
                 st.session_state.absence_start = semester_start
 
+            # The remembered dates may come from a previous file (another
+            # semester): a date outside the CURRENT bounds would make the
+            # date_input raise instead of rendering.
+            _clamp_session_date("absence_start", semester_start, semester_end)
+
             current_start = st.session_state.get("absence_start") or semester_start or date.today()
             if "absence_end" not in st.session_state:
                 st.session_state.absence_end = _default_absence_end(current_start, semester_end)
@@ -5019,6 +5108,8 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
             if previous_start != absence_start and (current_end is None or current_end <= absence_start):
                 st.session_state.absence_end = _default_absence_end(absence_start, semester_end)
             st.session_state.absence_start_prev = absence_start
+
+            _clamp_session_date("absence_end", absence_start or semester_start, semester_end)
 
             with col2:
                 absence_end = st.date_input(
@@ -5685,7 +5776,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
                     if is_included and dims:
                         if any(not chosen_by_dim[dim] for dim in dims):
                             open_choices += 1
-                        elif all(len(chosen_by_dim[dim]) == len(values) for dim, values in dims.items()):
+                        elif any(len(chosen_by_dim[dim]) == len(values) for dim, values in dims.items()):
                             undecided_group_components.append(fam_key)
                     elif not is_included and not dims:
                         st.markdown(_component_status_badge({}, {}, False))
@@ -6120,8 +6211,8 @@ def _render_upload_section() -> None:
         # the script's widget layout entirely.
         uploaded_file = st.file_uploader(
             t("sidebar.upload_label"),
-            type=["csv", "xlsx", "xls"],
-            help=t("sidebar.upload_help"),
+            type=["csv", "xlsx"],
+            help=t("sidebar.upload_help", max_mb=settings.MAX_UPLOAD_MB),
             key="upload_main",
         )
 
@@ -6139,7 +6230,12 @@ def _render_upload_section() -> None:
             # `str(st.session_state.raw_data)` (the stringified parsed
             # dataframe's cell *values*), which almost never contains the
             # filename and so never actually skipped reprocessing.
-            if st.session_state.raw_data_file_id != uploaded_file.file_id:
+            failure = st.session_state.get(_upload_failure_key(False))
+            if failure and failure[0] == uploaded_file.file_id:
+                # Same rejected file as on the previous run: show the stored
+                # message again instead of re-parsing it on every click.
+                _show_upload_error(failure[1])
+            elif st.session_state.raw_data_file_id != uploaded_file.file_id:
                 with st.spinner(t("sidebar.parsing")):
                     handle_file_upload(uploaded_file)
         else:
@@ -6157,11 +6253,9 @@ def _render_upload_section() -> None:
             st.session_state.processed_modules_zusatz = []
             st.session_state.processed_modules = []
             st.session_state.conflicts = []
-            st.session_state.selected_modules = []
-            st.session_state.selected_module_keys = []
-            st.session_state.excluded_module_components = []
-            st.session_state.selected_course_bases = []
-            st.session_state.selected_row_ids = []
+            st.session_state.pop(_upload_failure_key(False), None)
+            st.session_state.pop(_upload_failure_key(True), None)
+            _reset_selection_state()
             # Force the Zusatzmodule uploader widget below to remount
             # under a fresh key THIS SAME rerun (see
             # init_session_state()'s docstring for zusatz_uploader_
@@ -6188,15 +6282,18 @@ def _render_upload_section() -> None:
 
             uploaded_file_zusatz = st.file_uploader(
                 t("sidebar.zusatzmodule.upload_label"),
-                type=["csv", "xlsx", "xls"],
-                help=t("sidebar.zusatzmodule.upload_help"),
+                type=["csv", "xlsx"],
+                help=t("sidebar.zusatzmodule.upload_help", max_mb=settings.MAX_UPLOAD_MB),
                 key=f"upload_zusatz_{st.session_state.zusatz_uploader_version}",
             )
 
             if uploaded_file_zusatz is not None:
                 # Same file_id-based "only reprocess a genuinely new file"
                 # guard as the main uploader above.
-                if st.session_state.raw_data_zusatz_file_id != uploaded_file_zusatz.file_id:
+                failure_zusatz = st.session_state.get(_upload_failure_key(True))
+                if failure_zusatz and failure_zusatz[0] == uploaded_file_zusatz.file_id:
+                    _show_upload_error(failure_zusatz[1])
+                elif st.session_state.raw_data_zusatz_file_id != uploaded_file_zusatz.file_id:
                     with st.spinner(t("sidebar.parsing")):
                         handle_file_upload(uploaded_file_zusatz, ist_zusatzmodul=True)
             else:
@@ -6204,16 +6301,9 @@ def _render_upload_section() -> None:
                 # main schedule (see docs/planung/KONZEPT-passerelle-
                 # zusatzmodule.md section 8, risk 3) - just drop the Zusatz
                 # source and recombine from whatever main data remains.
+                st.session_state.pop(_upload_failure_key(True), None)
                 if st.session_state.raw_data_zusatz is not None or st.session_state.processed_modules_zusatz:
-                    st.session_state.raw_data_zusatz = None
-                    st.session_state.raw_data_zusatz_file_id = None
-                    st.session_state.processed_modules_zusatz = []
-                    _recompute_combined_modules()
-                    st.session_state.selected_modules = []
-                    st.session_state.selected_module_keys = []
-                    st.session_state.excluded_module_components = []
-                    st.session_state.selected_course_bases = []
-                    st.session_state.selected_row_ids = []
+                    _clear_upload_slot(True)
 
             # Rendered AFTER the Zusatz upload was processed above (not next to
             # the main summary): otherwise it would lag one rerun behind.

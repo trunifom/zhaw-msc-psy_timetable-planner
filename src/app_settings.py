@@ -219,3 +219,32 @@ aren't shown the same onboarding text every single visit" - set to
 `False` for that). See also SHOW_EXTENDED_QUICKSTART above, which
 controls how much text is INSIDE the card once it's open.
 """
+
+# ==========================================
+# Upload limits
+# ==========================================
+
+MAX_UPLOAD_MB: int = 10
+"""
+Largest accepted course-list file in megabytes (CSV or XLSX). Real ZHAW
+exports are well below 1 MB, so 10 MB leaves ample room while refusing
+anything absurd. Enforced twice: by Streamlit itself via `maxUploadSize` in
+.streamlit/config.toml (the uploader then also shows "Limit 10MB per file")
+and by data_loader.validate_upload() inside the app, which still holds when
+the config file is not picked up. Keep the two numbers equal - a test
+(tests/test_upload_guard.py) fails when they drift apart.
+"""
+
+MAX_CONFLICT_PAIRS: int = 20000
+"""
+Safety valve for the conflict search over the WHOLE uploaded list: it stops
+after this many overlapping pairs (a real list has a few hundred), so a
+degenerate file cannot fill the server's memory with millions of pairs.
+"""
+
+MAX_UPLOAD_ROWS: int = 5000
+"""
+Most data rows a course list may have. A real ZHAW list has a few hundred;
+the limit exists because a tiny file can still hold tens of thousands of
+rows and conflict detection is quadratic in the row count.
+"""
