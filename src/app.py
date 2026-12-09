@@ -44,6 +44,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import qrcode
 from i18n import get_text
+from language_state import translate_choice_state
 # Aliased on import (not "import app_settings" + rename every call site):
 # every `settings.FOO` reference elsewhere in this file stays correct as-is.
 # Must be named app_settings.py, NOT settings.py, despite every docstring/
@@ -223,6 +224,19 @@ _language_option_to_code = {
 }
 if settings.SHOW_LANGUAGE_SWITCHER and st.session_state.get("header_language_selector") in _language_option_to_code:
     st.session_state.ui_language = _language_option_to_code[st.session_state.header_language_selector]
+
+# Choices stored as translated labels (Ja/Nein, selection mode, ...) must follow
+# a language switch instead of silently resetting - see language_state.py.
+def _follow_language_switch() -> None:
+    """Translate stored widget labels once when the UI language has changed since the last run (idempotent)."""
+    current = st.session_state.get("ui_language", "de")
+    previous = st.session_state.get("_choice_state_language", current)
+    if previous != current:
+        translate_choice_state(st.session_state, previous, current)
+    st.session_state["_choice_state_language"] = current
+
+
+_follow_language_switch()
 
 # --- Design tokens -----------------------------------------------------
 # Single source of truth for every color used in the custom CSS below.
@@ -7186,6 +7200,7 @@ def main() -> None:
     "impact across everything on offer" alongside "impact on your
     selection" (see render_dashboard/render_conflict_analysis docstrings).
     """
+    _follow_language_switch()  # no-op unless the language changed (top-level call is skipped under AppTest)
     # Ensure backend modules are loaded before rendering the app
     if not MODULES_AVAILABLE:
         st.stop()
