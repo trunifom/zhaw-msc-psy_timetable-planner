@@ -36,6 +36,8 @@ translated for free, with no separate `hovertemplate` needed. See
   - `col.*` for DataFrame column names
 - Do not reuse one key for different meanings.
 - Prefer short, explicit keys over ambiguous ones.
+- Define each key exactly once per language block: in a Python dict literal the last duplicate silently wins. `tests/test_i18n.py` fails on duplicates.
+- Delete a key from all three languages when the text is no longer used: the same test fails for keys that appear nowhere in `src/`, `tests/` or `scripts/` as a quoted string. Keys built at run time (`col.*`, `weekday.*`, `attendance.status.*`) are exempt.
 
 ## Placeholders
 - Use named placeholders for dynamic text:
