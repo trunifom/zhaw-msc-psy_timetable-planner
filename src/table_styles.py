@@ -103,7 +103,8 @@ def _style_sequential_red(df: pd.DataFrame, value_col: str) -> Any:
 def _style_absence_rows(df: pd.DataFrame, reason_col: str) -> Any:
     """Style rows to highlight absence-related violations."""
     def _row_style(row: pd.Series) -> list[str]:
-        has_reason = bool(str(row.get(reason_col, "")).strip())
+        reason = row.get(reason_col, "")
+        has_reason = not pd.isna(reason) and bool(str(reason).strip())
         if has_reason:
             return [f"background-color: {_ROW_TONE_COLORS['danger']}"] * len(row)
         return [""] * len(row)
