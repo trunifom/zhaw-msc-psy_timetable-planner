@@ -451,14 +451,14 @@ init_session_state()
 
 
 @contextmanager
-def card(key: str, icon: str = "", title: str = "", subtitle: str = ""):
+def card(key: str, title: str = "", subtitle: str = ""):
     """
     Design-system building block: a bordered "card" section with an
-    optional icon+title+subtitle header, styled by the CSS rules in
+    optional title+subtitle header, styled by the CSS rules in
     _inject_design_system_css() above (Gestalt "common region" grouping -
     see that function's docstring). Use as:
 
-        with card("dashboard-metrics", "📊", t("dashboard.section.metrics")):
+        with card("dashboard-metrics", t("dashboard.section.metrics")):
             st.metric(...)
             ...
 
@@ -2031,7 +2031,7 @@ def _render_group_conflict_overview(selected_modules: List[Any], all_modules: Li
     if overview.empty:
         return
     free_label = t("conflicts.groups_status_free")
-    with card("conflicts-groups", "👥", t("conflicts.groups_title")):
+    with card("conflicts-groups", t("conflicts.groups_title")):
         st.caption(t("conflicts.groups_short"))
         _help_popover(t("conflicts.groups_caption"))
         st.dataframe(
@@ -3595,7 +3595,7 @@ def _render_guided_absence_step(all_modules: List[Any]) -> None:
     semester_start, semester_end = _semester_date_bounds(all_modules)
     absence_period_valid = True
 
-    with card("guided-step1", "🧭", t("guided.step1").strip("*")):
+    with card("guided-step1", t("guided.step1").strip("*")):
         if semester_start and semester_end:
             st.caption(
                 t(
@@ -4552,7 +4552,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
     # after the filters below have run, i.e. after the header would
     # already have been drawn) and is shown as a caption instead, right
     # after the filters.
-    guided_step2_card = card("guided-step2", "🔍", t("guided.step2_title").strip("*"))
+    guided_step2_card = card("guided-step2", t("guided.step2_title").strip("*"))
     guided_step2_card.__enter__()
 
     # The filter widgets live inside a collapsible expander (not directly in
@@ -4853,7 +4853,7 @@ def render_guided_planning(all_modules: List[Any]) -> List[Any]:
 
     # Scroll target of the "Weiter zur Vorschau" link (see _render_selection_summary()).
     st.markdown('<div id="zp-step3-preview"></div>', unsafe_allow_html=True)
-    with card("guided-step3-preview", "🗓️", t("guided.step3_preview_title").strip("*")):
+    with card("guided-step3-preview", t("guided.step3_preview_title").strip("*")):
         _render_semester_preview_grid(all_modules, selected_modules)
         _render_inline_conflict_card(selected_modules)
 
@@ -4913,7 +4913,7 @@ def _render_upload_section() -> None:
     nor its callers use an extra st.rerun() - see the comments on the
     uploaders for the (historical) widget-state bugs that makes necessary.
     """
-    with card("upload", "📤", t("upload.card_title")):
+    with card("upload", t("upload.card_title")):
         st.caption(t("upload.card_hint"))
         with st.popover(t("upload.where_to_get")):
             st.markdown(t("app.quickstart_requirements"))
@@ -5083,7 +5083,7 @@ def render_sidebar() -> None:
         st.header(t("sidebar.header"))
 
         if settings.SHOW_THEME_SWITCHER:
-            with card("sidebar-appearance", "🎨", t("sidebar.section.appearance")):
+            with card("sidebar-appearance", t("sidebar.section.appearance")):
                 dark_mode = st.toggle(
                     t("sidebar.theme_dark_toggle"),
                     value=st.session_state.get("ui_theme", "light") == "dark",
@@ -5148,7 +5148,7 @@ def render_dashboard(modules: List) -> None:
     # KPI tables and four charts; most answered no decision a student has to
     # make. No ECTS tile on purpose: the source ECTS values aren't reliable,
     # see data_loader.py.)
-    with card("dash-metrics", "📊", t("dashboard.section.glance")):
+    with card("dash-metrics", t("dashboard.section.glance")):
         metric_cols = st.columns(5 if zusatz_uploaded else 4)
         metric_cols[0].metric(t("dashboard.metric.base_courses"), selected_base_count)
         metric_cols[1].metric(t("dashboard.metric.rows"), total_modules)
@@ -5168,7 +5168,7 @@ def render_dashboard(modules: List) -> None:
     # --- 2) Absence: only when rules are actually active (no card full of
     # "none" otherwise). The full breakdown lives in the conflict tab.
     if absence_rules:
-        with card("dash-absence", "🧭", t("dashboard.section.absence")):
+        with card("dash-absence", t("dashboard.section.absence")):
             st.caption(t("dashboard.absence.active"))
             for rule in absence_rules:
                 st.markdown(f"- {rule}")
@@ -5180,7 +5180,7 @@ def render_dashboard(modules: List) -> None:
             st.caption(t("dashboard.absence.see_conflicts_tab"))
 
     # --- 3) Attendance traffic light (see _attendance_status_dataframe).
-    with card("dash-attendance", "🚦", t("dashboard.section.attendance")):
+    with card("dash-attendance", t("dashboard.section.attendance")):
         st.caption(t("dashboard.attendance.short"))
         _help_popover(t("dashboard.attendance.caption"))
         if attendance_df.empty:
@@ -5196,7 +5196,7 @@ def render_dashboard(modules: List) -> None:
     # --- 4) Passerelle-specific hint (short; details in the conflict tab).
     if zusatz_uploaded:
         critical_first_sessions = find_critical_first_session_conflicts(modules, _module_course_family_key)
-        with card("dash-passerelle-critical", "🎓", t("dashboard.section.passerelle_critical")):
+        with card("dash-passerelle-critical", t("dashboard.section.passerelle_critical")):
             st.caption(t("dashboard.passerelle_critical.caption"))
             if not critical_first_sessions:
                 st.success(t("dashboard.passerelle_critical.none"))
@@ -5209,7 +5209,7 @@ def render_dashboard(modules: List) -> None:
 
     # --- 5) Exams (own small card instead of a table buried under KPIs).
     if not exam_df.empty:
-        with card("dash-exams", "📝", t("dashboard.section.exams")):
+        with card("dash-exams", t("dashboard.section.exams")):
             exam_status_tones = {
                 t("exam.status_ok"): "success",
                 t("exam.status_conflict"): "danger",
@@ -5226,7 +5226,7 @@ def render_dashboard(modules: List) -> None:
     # at week level. Removed: overlap-minutes bar, scatter timeline (same
     # information as the guided-planning step-3 grid), daily-load bars and
     # the per-chart palette/filter panels.
-    with card("dash-visuals", "📈", t("dashboard.section.visuals")):
+    with card("dash-visuals", t("dashboard.section.visuals")):
         st.markdown(_chart_section_title("dashboard.chart.weekday_title", _weekday_distribution_headline(modules)))
         st.caption(t("dashboard.chart.weekday_caption"))
         fig = _weekday_bar_figure(modules, color_sequence=_chart_palettes()["default"])
@@ -5403,7 +5403,7 @@ def render_timetable(modules: List) -> None:
         st.info(t("app.info.no_selection_guided"))
         return
 
-    with card("timetable-chart", "🗓️", t("timetable.section.chart")):
+    with card("timetable-chart", t("timetable.section.chart")):
         st.caption(t("timetable.caption"))
 
         # One view only: the classic weekday-columns grid. (The previous
@@ -5458,7 +5458,7 @@ def render_timetable(modules: List) -> None:
         else:
             st.info(t("dashboard.chart.no_data"))
 
-    with card("timetable-daily", "📋", t("timetable.section.daily_details")):
+    with card("timetable-daily", t("timetable.section.daily_details")):
         _render_timetable_day_details(filtered_modules)
 
 
@@ -5574,7 +5574,7 @@ def render_conflict_analysis(conflicts: List[Tuple], selected_modules: List[Any]
         # needs ("which two can't I both attend, and when?") - instead of a
         # wide technical table plus three charts (bar/pie/by-date) whose
         # minute totals didn't answer any decision.
-        with card("conflicts-plain", "📊", t("conflicts.plain_title")):
+        with card("conflicts-plain", t("conflicts.plain_title")):
             st.caption(t("conflicts.plain_caption"))
             pair_sentences = _conflict_pair_sentences(conflicts, selected_modules)
             shown_pairs = 10
@@ -5614,7 +5614,7 @@ def render_conflict_analysis(conflicts: List[Tuple], selected_modules: List[Any]
     # card doesn't need to sit inside the `if conflicts:` block.
     if bool(st.session_state.get("processed_modules_zusatz")):
         critical_first_sessions = find_critical_first_session_conflicts(selected_modules, _module_course_family_key)
-        with card("conflicts-passerelle-critical", "🎓", t("conflicts.passerelle_critical_title").strip("*")):
+        with card("conflicts-passerelle-critical", t("conflicts.passerelle_critical_title").strip("*")):
             st.caption(t("conflicts.passerelle_critical_caption"))
             if not critical_first_sessions:
                 st.success(t("conflicts.passerelle_critical_none"))
@@ -5686,7 +5686,7 @@ def render_conflict_analysis(conflicts: List[Tuple], selected_modules: List[Any]
                 st.markdown(t("passerelle_critical.why_body"))
                 st.markdown(t("passerelle_critical.tips_body"))
 
-    with card("conflicts-absence", "🧭", t("conflicts.absence_title").strip("*")):
+    with card("conflicts-absence", t("conflicts.absence_title").strip("*")):
         # Attendance status is driven by time conflicts AND absence rules
         # (see _attendance_status_dataframe), so it must render on its own
         # emptiness check - NOT nested under the absence-rule-only
@@ -5744,7 +5744,7 @@ def render_raw_data() -> None:
 
     col1, col2 = st.columns([1.1, 0.9])
     with col1:
-        with card("raw-original", "🗄️", t("raw.original").strip("*")):
+        with card("raw-original", t("raw.original").strip("*")):
             # Unlike the truncated tables elsewhere in the app (e.g. the
             # absence "all data" tables), raw_df is shown in full - no
             # .head() cap here. The row count is still worth stating
@@ -5755,11 +5755,11 @@ def render_raw_data() -> None:
             st.dataframe(raw_df, width="stretch", hide_index=True)
 
     with col2:
-        with card("raw-help", "💡", t("raw.help_title").strip("*")):
+        with card("raw-help", t("raw.help_title").strip("*")):
             st.write(t("raw.help_text"))
 
         if st.session_state.get("selected_modules"):
-            with card("raw-selected", "✅", t("raw.selected").strip("*")):
+            with card("raw-selected", t("raw.selected").strip("*")):
                 sel_df = pd.DataFrame([_module_to_ui_row(m) for m in st.session_state.selected_modules])
                 # column_config here matches the convention used for every
                 # other module-derived table in this file (Dashboard/
