@@ -21,6 +21,7 @@ from course_logic import (
 )
 from export import multi_slot_exam_keys
 from group_logic import (
+    _module_variant,
     _partner_label,
     _selected_course_variants,
     _undecided_group_courses,
@@ -28,7 +29,7 @@ from group_logic import (
 from scheduler import find_time_conflicts
 from table_styles import _style_status_column
 from ui_components import _help_popover, card
-from ui_labels import _conflict_date_label
+from ui_labels import _conflict_date_label, _variant_display_name
 from ui_text import c, t
 
 
@@ -146,6 +147,10 @@ def _conflict_pair_sentences(
 
     def _short(module: Any) -> str:
         label = _module_legend_label(module)
+        variant = _module_variant(module)
+        if variant and label.endswith("…"):
+            # the shortened title cut the group marker off: add it back so parallel groups stay apart
+            label = f"{label} ({_variant_display_name(variant)})"
         return f"🎓 {label}" if getattr(module, "ist_zusatzmodul", False) else label
 
     slot_keys = multi_slot_exam_keys(selected_modules if selected_modules is not None else [m for p in conflicts for m in p])
