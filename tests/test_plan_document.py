@@ -335,7 +335,7 @@ def test_pdf_attention_notes_for_undecided_groups_slots_and_undated():
     assert "Gruppe noch nicht gewählt bei: T1-1" in text
     assert "Mehrere Prüfungstermine mit gleichem Titel bei: T1-1" in text
     assert "1 Termin ohne Datum" in text
-    assert "(Gruppe noch offen)" in text
+    assert "Gruppe noch offen" in text
     assert "Ohne Datum (nur Wochentag und Zeit laut Kursliste)" in text
 
 
@@ -464,3 +464,168 @@ def test_real_fs27_selection_produces_a_consistent_document():
     assert "A11-1" in text and "EF11-1" in text and "DB11-2" in text
     # the whole selection fits into the date table: one date row per selected row
     assert sum(1 for p in parsed["pages"] for t in page_texts(p) if t == "Titel / Gruppe") >= 1
+
+
+# ============================================================ audit round 2 (2026-12)
+
+
+def group_rows(groups="ABC", sessions=3, kurs="G1-1"):
+    """One course in several groups; each group has its own series, all at the same time slots."""
+    rows = []
+    for group in groups:
+        rows += weekly(
+            sessions, modulname=f"Gruppenkurs - Gruppe {group}", modul_nr="G1", kurs_nr=kurs,
+            dozierende=f"Lehrer {group}",
+        )
+    return rows
+
+
+def group_of(module):
+    name = module.modulname
+    return "Gruppe " + name[-1] if name.startswith("Gruppenkurs - Gruppe ") else ""
+
+
+def flat(text: str) -> str:
+    """PDF text with line wraps collapsed, for phrases that may break across lines."""
+    return " ".join(text.split())
+
+
+def test_open_group_sessions_in_the_same_slot_are_shown_once():
+    rows = group_rows()
+    summary = pdoc.build_plan_summary(rows, undecided_courses=["G1-1"], variant_label=group_of, title_of=lambda m: "Gruppenkurs")
+    assert len(summary.regular_sessions) == 3  # three weeks, not nine rows
+    first = summary.regular_sessions[0]
+    assert first.alternatives == ["Gruppe A", "Gruppe B", "Gruppe C"] and first.merged == 3
+    course = summary.courses[0]
+    assert course.sessions == 3 and course.sessions_per_group  # per group, not 9
+    assert course.groups == ["Gruppe A", "Gruppe B", "Gruppe C"]
+    assert [p.count for p in course.patterns] == [0]  # a count over all groups would be meaningless
+
+
+def test_decided_group_is_not_collapsed_and_keeps_its_counts():
+    summary = pdoc.build_plan_summary(group_rows()[:3], variant_label=group_of, title_of=lambda m: "Gruppenkurs")
+    assert len(summary.regular_sessions) == 3
+    assert summary.regular_sessions[0].alternatives == []
+    assert not summary.courses[0].sessions_per_group
+    assert summary.courses[0].patterns[0].count == 3
+
+
+def test_common_sessions_of_an_open_course_are_not_divided_by_the_groups():
+    common = weekly(2, modulname="Gruppenkurs", modul_nr="G1", kurs_nr="G1-1", start_date=date(2027, 5, 3))
+    summary = pdoc.build_plan_summary(group_rows() + common, undecided_courses=["G1-1"], variant_label=group_of, title_of=lambda m: "Gruppenkurs")
+    assert summary.courses[0].sessions == 3 + 2
+
+
+def test_same_exam_for_several_runs_counts_once():
+    exams = [
+        mk(modulname=f"Statistik - Durchführung {n} / Prüfung", ist_pruefung=True, datum=date(2027, 6, 23),
+           startzeit="16:30", endzeit="17:30", dozierende=f"Prof {n}")
+        for n in (1, 2)
+    ]
+    summary = pdoc.build_plan_summary(exams, title_of=lambda m: "Statistik")
+    assert len(summary.exams) == 1 and summary.exams[0].merged == 2
+    assert summary.courses[0].exams == 1
+    text = flat(all_text(build_pdf(exams, title_of=lambda m: "Statistik")))
+    assert "** Dieser Termin gilt für mehrere Gruppen" in text
+
+
+def test_different_exams_stay_separate():
+    exams = [
+        mk(modulname="Statistik / Prüfung", ist_pruefung=True, datum=date(2027, 6, 23), startzeit="08:00", endzeit="09:00"),
+        mk(modulname="Statistik / Prüfung", ist_pruefung=True, datum=date(2027, 6, 24), startzeit="08:00", endzeit="09:00"),
+    ]
+    assert len(pdoc.build_plan_summary(exams).exams) == 2
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Willemse Isabel, Schneider Petra & Broger Ingrid", ["Willemse Isabel", "Schneider Petra", "Broger Ingrid"]),
+        ("Mayer Karin", ["Mayer Karin"]),
+        ("", []),
+        ("N/A", []),
+    ],
+)
+def test_split_lecturers(raw, expected):
+    assert pdoc._split_lecturers([raw]) == expected
+
+
+def test_lecturers_are_deduplicated_across_rows_and_never_cut_mid_name():
+    names = pdoc._split_lecturers(["Muster Anna, Beispiel Ben", "beispiel ben & Muster Anna", "Dritte Dora"])
+    assert names == ["Muster Anna", "Beispiel Ben", "Dritte Dora"]
+    assert pdoc._lecturer_text(["A B", "C D", "E F", "G H"]) == "A B; C D; E F u. a."
+    assert pdoc._lecturer_text(["A B"]) == "A B"
+
+
+def test_when_text_lists_weekday_time_period_and_count():
+    summary = pdoc.build_plan_summary(weekly(3))
+    text = pdoc._when_text(summary.courses[0])
+    assert "Mo 08:15-10:00 (3×)" in text
+    assert "01.03.–15.03.2027" in text and "3 Termine" in text
+
+
+def test_when_text_marks_open_groups():
+    summary = pdoc.build_plan_summary(
+        group_rows(), undecided_courses=["G1-1"], variant_label=group_of, title_of=lambda m: "Gruppenkurs"
+    )
+    text = pdoc._when_text(summary.courses[0])
+    assert "(je nach Gruppe)" in text and "3 Termine je Gruppe" in text
+    assert "(3×)" not in text  # no count over all groups
+
+
+def test_when_text_lists_one_off_dates_separately():
+    rows = weekly(3) + weekly(1, wochentag="freitag", start_date=date(2027, 5, 7))
+    text = pdoc._when_text(pdoc.build_plan_summary(rows).courses[0])
+    assert "Mo 08:15-10:00 (3×)" in text and "+ 1 Einzeltermin" in text
+
+
+def test_room_column_is_hidden_when_no_session_has_a_room():
+    text = all_text(build_pdf(weekly(2)))
+    assert "Raum" not in text
+    with_room = all_text(build_pdf(weekly(2, raum="TN E0.12")))
+    assert "Raum" in with_room and "TN E0.12" in with_room
+
+
+def test_conflict_names_the_partner_and_the_first_clash():
+    a = weekly(2, modulname="Kurs Alpha", modul_nr="A1", kurs_nr="A1-1")
+    b = weekly(2, modulname="Kurs Beta", modul_nr="B1", kurs_nr="B1-1", startzeit="09:00", endzeit="11:00")
+    summary = pdoc.build_plan_summary(a + b)
+    assert {s.conflict_with for s in summary.sessions} == {"A1-1", "B1-1"}
+    conflict = summary.conflicts[0]
+    assert conflict.when == "Mo 01.03.: 08:15-10:00 und 09:00-11:00" and not conflict.group_dependent
+    text = all_text(build_pdf(a + b))
+    assert "Konflikt mit B1-1" in text and "Konflikt mit A1-1" in text
+    assert "Erstes Beispiel" in text
+
+
+def test_conflict_with_an_open_group_is_marked_as_group_dependent():
+    other = weekly(1, modulname="Anderer Kurs", modul_nr="O1", kurs_nr="O1-1", startzeit="09:00", endzeit="11:00")
+    summary = pdoc.build_plan_summary(group_rows() + other, undecided_courses=["G1-1"], variant_label=group_of, title_of=lambda m: "Gruppenkurs")
+    assert summary.conflicts and all(c.group_dependent for c in summary.conflicts)
+    assert "nur bei dieser Gruppenwahl" in flat(all_text(
+        build_pdf(group_rows() + other, undecided_courses=["G1-1"], variant_label=group_of, title_of=lambda m: "Gruppenkurs")
+    ))
+
+
+def test_attention_box_names_the_course_with_open_groups():
+    text = flat(all_text(build_pdf(group_rows(), undecided_courses=["G1-1"], variant_label=group_of, title_of=lambda m: "Gruppenkurs")))
+    assert "Gruppe noch nicht gewählt bei: G1-1 Gruppenkurs" in text
+    assert "eine davon" in text
+    assert "Der Kalenderexport enthält vorläufig alle Gruppen." in text
+
+
+def test_open_group_blocks_are_outlined_in_the_week_grid_and_explained():
+    summary = pdoc.build_plan_summary(group_rows(), undecided_courses=["G1-1"], variant_label=group_of, title_of=lambda m: "Gruppenkurs")
+    entries = pdoc._grid_entries(summary)
+    assert entries and all(e["open"] and e["count"] == 0 for e in entries)
+    assert "Umrandete Blöcke" in all_text(build_pdf(group_rows(), undecided_courses=["G1-1"], variant_label=group_of, title_of=lambda m: "Gruppenkurs"))
+    plain = pdoc._grid_entries(pdoc.build_plan_summary(weekly(3)))
+    assert not any(e["open"] for e in plain)
+
+
+def test_a_week_band_never_ends_a_page_alone():
+    # many weeks -> several pages; every page that ends with a "KW" band would be an orphan
+    pdf = parse_pdf(build_pdf(weekly(80)))
+    for page in pdf["pages"]:
+        lines = [l for l in page_texts(page) if l.strip() and not l.startswith(("Seite", "Stundenplan-Planer"))]
+        assert not (lines and lines[-1].startswith("KW ")), f"orphaned band: {lines[-1]}"

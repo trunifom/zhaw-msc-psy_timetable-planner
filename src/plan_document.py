@@ -50,7 +50,7 @@ class WeeklyPattern:
     weekday_index: int
     start: time
     end: time
-    count: int
+    count: int  # 0 = unknown: the groups of a still-open course differ, so a count would be meaningless
 
 
 @dataclass
@@ -60,7 +60,7 @@ class PlanCourse:
     title: str
     groups: list[str]
     lecturers: list[str]
-    sessions: int  # regular (non-exam) dates
+    sessions: int  # regular (non-exam) dates; for an open group: the number per group (see sessions_per_group)
     exams: int
     undated: int  # rows without a concrete date
     first_date: date | None
@@ -69,6 +69,7 @@ class PlanCourse:
     group_open: bool  # offered in several groups and none was picked yet
     zusatz: bool
     color_index: int = 0
+    sessions_per_group: bool = False  # `sessions` was derived per group because the group is still open
 
     @property
     def code(self) -> str:
@@ -101,6 +102,11 @@ class PlanSession:
     slot_open: bool
     in_conflict: bool
     course_color: int
+    # Only for sessions of a course whose group is still open: the groups that
+    # share this very time window (they are shown once, "choose one of them").
+    alternatives: list[str] = field(default_factory=list)
+    conflict_with: str = ""  # course codes this session overlaps with, e.g. "A11-1, MP11-1"
+    merged: int = 1  # exam rows that were the same exam for several groups/runs
 
 
 @dataclass
@@ -110,6 +116,8 @@ class PlanConflict:
     count: int  # number of different dates
     dates: list[str]
     tentative: bool  # one side is an exam with several slots under the same title
+    when: str = ""  # first clash in words, e.g. "Mo 08.03.: 10:15-12:00 und 11:00-13:00"
+    group_dependent: bool = False  # only exists for the groups named in a/b; a different group choice avoids it
 
 
 @dataclass
@@ -236,28 +244,36 @@ def build_plan_summary(
         groups = sorted({g for g in (group_of(m) for m in regular) if g and g.upper() not in _NOT_A_GROUP})
         dated = sorted(m.datum for m in items if getattr(m, "datum", None) is not None)
         patterns = Counter((_weekday_index(m), m.startzeit, m.endzeit) for m in regular)
-        lecturers: list[str] = []
-        for m in items:
-            name = _clean_field(getattr(m, "dozierende", None))
-            if name and name not in lecturers:
-                lecturers.append(name)
+        group_open = bool(kurs_nr) and kurs_nr in summary.undecided_courses
+        lecturers = _split_lecturers(getattr(m, "dozierende", None) for m in items)
+        sessions_count = len(regular)
+        per_group = False
+        if group_open:
+            # Every group's sessions are in the selection although only one is
+            # attended: count what ONE group has (common rows count once).
+            group_names = {g for g in (group_of(m) for m in regular) if g and g.upper() not in _NOT_A_GROUP}
+            common_rows = [m for m in regular if not group_of(m) or group_of(m).upper() in _NOT_A_GROUP]
+            if len(group_names) >= 2:
+                sessions_count = len(common_rows) + round((len(regular) - len(common_rows)) / len(group_names))
+                per_group = True
         courses[ckey] = PlanCourse(
             modul_nr=ckey[0],
             kurs_nr=kurs_nr,
             title=title,
             groups=groups,
             lecturers=lecturers,
-            sessions=len(regular),
-            exams=len(exams),
+            sessions=sessions_count,
+            exams=len({(m.datum, m.startzeit, m.endzeit, plain_title(m).lower()) for m in exams}),
             undated=sum(1 for m in items if getattr(m, "datum", None) is None),
             first_date=dated[0] if dated else None,
             last_date=dated[-1] if dated else None,
             patterns=[
-                WeeklyPattern(w, s, e, n)
+                WeeklyPattern(w, s, e, 0 if group_open and per_group else n)
                 for (w, s, e), n in sorted(patterns.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2]))
             ],
-            group_open=bool(kurs_nr) and kurs_nr in summary.undecided_courses,
+            group_open=group_open,
             zusatz=any(getattr(m, "ist_zusatzmodul", False) for m in items),
+            sessions_per_group=per_group,
         )
     for index, course in enumerate(courses.values()):
         course.color_index = index
@@ -282,26 +298,58 @@ def build_plan_summary(
     summary.modules.sort(key=lambda mod: mod.label.lower())
 
     # --- sessions --------------------------------------------------------
+    # Which other courses does each row overlap with (for the "Konflikt mit" hint)?
+    partners: dict[int, set[str]] = {}
+    for left, right in conflict_pairs:
+        partners.setdefault(id(left), set()).add(course_of_row[id(right)].code)
+        partners.setdefault(id(right), set()).add(course_of_row[id(left)].code)
+
+    collapsed: dict[tuple, PlanSession] = {}
     for module in rows:
         course = course_of_row[id(module)]
         is_exam = bool(getattr(module, "ist_pruefung", False))
         room = _clean_field(getattr(module, "raum", None)) or ""
-        summary.sessions.append(
-            PlanSession(
-                datum=getattr(module, "datum", None),
-                weekday_index=_weekday_index(module),
-                start=module.startzeit,
-                end=module.endzeit,
-                course_code=course.code,
-                title=_strip_code_prefix(plain_title(module), course.kurs_nr),
-                group="" if is_exam else group_of(module),
-                room=room,
-                is_exam=is_exam,
-                slot_open=is_exam and _exam_key(module) in slot_keys,
-                in_conflict=id(module) in conflict_ids,
-                course_color=course.color_index,
-            )
+        group = "" if is_exam else group_of(module)
+        in_group = bool(group) and group.upper() not in _NOT_A_GROUP
+        session = PlanSession(
+            datum=getattr(module, "datum", None),
+            weekday_index=_weekday_index(module),
+            start=module.startzeit,
+            end=module.endzeit,
+            course_code=course.code,
+            title=_strip_code_prefix(plain_title(module), course.kurs_nr),
+            group=group,
+            room=room,
+            is_exam=is_exam,
+            slot_open=is_exam and _exam_key(module) in slot_keys,
+            in_conflict=id(module) in conflict_ids,
+            course_color=course.color_index,
+            conflict_with=", ".join(sorted(partners.get(id(module), ()))),
         )
+        if is_exam:
+            # The same exam listed once per group/run is ONE exam for the student.
+            key: tuple = ("exam", course.code, session.datum, session.start, session.end, session.title.lower())
+        elif course.group_open and course.sessions_per_group and in_group:
+            # Sessions of different groups at the very same time: show them once.
+            key = ("slot", course.code, session.datum, session.start, session.end)
+            session.alternatives = [group]
+        else:
+            summary.sessions.append(session)
+            continue
+        existing = collapsed.get(key)
+        if existing is None:
+            collapsed[key] = session
+            summary.sessions.append(session)
+            continue
+        existing.merged += 1
+        existing.in_conflict = existing.in_conflict or session.in_conflict
+        existing.slot_open = existing.slot_open or session.slot_open
+        for partner in session.conflict_with.split(", "):
+            if partner and partner not in existing.conflict_with.split(", "):
+                existing.conflict_with = ", ".join(sorted({*existing.conflict_with.split(", "), partner} - {""}))
+        if group and group not in existing.alternatives and not is_exam:
+            existing.alternatives.append(group)
+            existing.alternatives.sort(key=_natural_key)
     summary.sessions.sort(
         key=lambda s: (s.datum is None, s.datum or date.max, s.start, s.course_code, s.title.lower())
     )
@@ -321,16 +369,59 @@ def build_plan_summary(
     pairs: dict[tuple[str, str], dict[str, Any]] = {}
     for left, right in conflict_pairs:
         names = sorted([_row_label(left), _row_label(right)])
-        entry = pairs.setdefault(tuple(names), {"dates": set(), "tentative": False})  # type: ignore[arg-type]
+        entry = pairs.setdefault(
+            tuple(names), {"dates": set(), "tentative": False, "when": "", "first": None, "open": False}  # type: ignore[arg-type]
+        )
         entry["dates"].add(_date_label(left))
+        first = left.datum or date.max
+        if entry["first"] is None or first < entry["first"]:
+            entry["first"] = first
+            day = WEEKDAY_SHORT[_weekday_index(left)]
+            when_date = f" {left.datum.strftime('%d.%m.')}" if left.datum else ""
+            entry["when"] = (
+                f"{day}{when_date}: {_time_label(left.startzeit, left.endzeit)} und "
+                f"{_time_label(right.startzeit, right.endzeit)}"
+            )
         for m in (left, right):
             if getattr(m, "ist_pruefung", False) and _exam_key(m) in slot_keys:
                 entry["tentative"] = True
-    for (a, b), entry in pairs.items():
+            if course_of_row[id(m)].group_open and course_of_row[id(m)].sessions_per_group:
+                entry["open"] = True
+    for (a_label, b_label), entry in pairs.items():
         dates = sorted(entry["dates"], key=_date_sort_key)
-        summary.conflicts.append(PlanConflict(a=a, b=b, count=len(dates), dates=dates, tentative=entry["tentative"]))
+        summary.conflicts.append(
+            PlanConflict(
+                a=a_label,
+                b=b_label,
+                count=len(dates),
+                dates=dates,
+                tentative=entry["tentative"],
+                when=entry["when"],
+                group_dependent=entry["open"],
+            )
+        )
     summary.conflicts.sort(key=lambda c: (-c.count, c.a, c.b))
     return summary
+
+
+def _split_lecturers(values: Iterable[Any]) -> list[str]:
+    """
+    Individual lecturer names of several rows: ZHAW lists them as "Nachname
+    Vorname, Nachname Vorname & Nachname Vorname". Split, drop repeats
+    (case-insensitive) and keep the order of first appearance.
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        text = _clean_field(value)
+        if not text:
+            continue
+        for part in re.split(r"\s*(?:,|&|;|\bund\b)\s*", text):
+            name = part.strip()
+            if name and name.lower() not in seen:
+                seen.add(name.lower())
+                names.append(name)
+    return names
 
 
 def _natural_key(text: str) -> list[Any]:
@@ -505,9 +596,13 @@ class _Flow:
         self.ensure(header_h + first_h)
         draw_header()
         zebra = False
-        for row in rows:
+        for index, row in enumerate(rows):
             height = self._row_height(row, wrapped, leading, pad)
-            if self.y + height > self.BOTTOM:
+            needed = height
+            if isinstance(row, _Band) and index + 1 < len(rows):
+                # keep a sub-heading together with the row that follows it
+                needed += self._row_height(rows[index + 1], wrapped, leading, pad)
+            if self.y + needed > self.BOTTOM:
                 self.new_page()
                 draw_header()
             if isinstance(row, _Band):
@@ -574,6 +669,25 @@ class _Flow:
 
     # --- special blocks --------------------------------------------------
 
+    def note_box(self, heading: str, notes: list[str], size: float = 8.5) -> None:
+        """Highlighted box with a bullet list (what the student still has to do or watch out for)."""
+        pad = 8.0
+        leading = size * 1.3
+        inner = self.width - 2 * pad - 8
+        wrapped = [pdf.wrap_text(_pdf_safe(note), pdf.FONT_REGULAR, size, inner) for note in notes]
+        height = 2 * pad + 13 + sum(len(lines) * leading + 3 for lines in wrapped)
+        self.ensure(height + 6)
+        self.page.rect(self.MARGIN_X, self.y, self.width, height, fill=(1.0, 0.965, 0.87), stroke=(0.93, 0.78, 0.35), line_width=0.8)
+        self.page.text(self.MARGIN_X + pad, self.y + pad + 9, _pdf_safe(heading), pdf.FONT_BOLD, 10, TEXT)
+        y = self.y + pad + 13
+        for lines in wrapped:
+            self.page.text(self.MARGIN_X + pad, y + size, "-", pdf.FONT_BOLD, size, TEXT)
+            for line in lines:
+                self.page.text(self.MARGIN_X + pad + 8, y + size, line, pdf.FONT_REGULAR, size, TEXT)
+                y += leading
+            y += 3
+        self.y += height + 8
+
     def kpi_boxes(self, items: list[tuple[str, str]]) -> None:
         gap = 8.0
         box_w = (self.width - gap * (len(items) - 1)) / len(items)
@@ -621,7 +735,13 @@ class _Flow:
                 by = y0 + (entry["start"] - first_hour * 60) / 60 * hour_h
                 bh = max(8.0, (entry["end"] - entry["start"]) / 60 * hour_h - 1)
                 color = COURSE_COLORS[entry["color"] % len(COURSE_COLORS)]
-                page.rect(bx, by, bw - 1, bh, fill=color, stroke=WHITE, line_width=0.6)
+                if entry["open"]:
+                    # still-open group: drawn as an outline, the exact group is not known yet
+                    page.rect(bx, by, bw - 1, bh, fill=WHITE, stroke=color, line_width=1.2)
+                    text_color = color
+                else:
+                    page.rect(bx, by, bw - 1, bh, fill=color, stroke=WHITE, line_width=0.6)
+                    text_color = WHITE
                 texts = [(entry["code"], pdf.FONT_BOLD)]
                 if bw >= 46:  # the time does not fit into very narrow lanes
                     texts.append((entry["time"], pdf.FONT_REGULAR))
@@ -631,7 +751,11 @@ class _Flow:
                     ty = by + 7 + n * 7.5
                     if ty > by + bh:
                         break
-                    page.text(bx + 2, ty, pdf.truncate_to_width(_pdf_safe(txt), font, 6.5, bw - 5, ""), font, 6.5, WHITE)
+                    safe = _pdf_safe(txt)
+                    size = 6.5
+                    while size > 5 and pdf.text_width(safe, font, size) > bw - 4:
+                        size -= 0.5  # shrink a long course code instead of cutting it off
+                    page.text(bx + 2, ty, pdf.truncate_to_width(safe, font, size, bw - 4, ""), font, size, text_color)
         self.y = y0 + grid_h + 8
 
         # legend: which colour is which course (only courses present in the grid)
@@ -660,7 +784,10 @@ class _Flow:
             col = 1 - col
         if col == 1:
             self.y += 12
-        self.y += 4
+        note = "Die Zahl (z. B. 6x) ist die Anzahl Termine im Semester."
+        if any(e["open"] for e in entries):
+            note += " Umrandete Blöcke: Gruppe noch offen, die Zeit hängt von deiner Gruppe ab."
+        self.paragraph(note, 7.5, color=MUTED, after=2)
 
 
 def _grid_entries(summary: PlanSummary) -> list[dict[str, Any]]:
@@ -671,7 +798,7 @@ def _grid_entries(summary: PlanSummary) -> list[dict[str, Any]]:
     """
     entries: list[dict[str, Any]] = []
     for course in summary.courses:
-        patterns = [p for p in course.patterns if p.count >= 2] or course.patterns
+        patterns = [p for p in course.patterns if p.count != 1] or course.patterns
         for p in patterns:
             entries.append(
                 {
@@ -682,6 +809,7 @@ def _grid_entries(summary: PlanSummary) -> list[dict[str, Any]]:
                     "time": f"{p.start.strftime('%H:%M')}-{p.end.strftime('%H:%M')}",
                     "count": p.count,
                     "color": course.color_index,
+                    "open": course.group_open and p.count == 0,
                 }
             )
     return entries
@@ -784,45 +912,38 @@ def generate_plan_pdf(
     # --- attention notes ---------------------------------------------------
     notes = _attention_notes(summary)
     if notes:
-        flow.heading("Wichtig", 2)
-        for note in notes:
-            flow.paragraph("- " + note, 8.5, indent=6, after=2)
-        flow.space(4)
+        flow.note_box("Wichtig", notes)
+
+    has_rooms = any(s.room for s in summary.sessions)
 
     # --- 1. modules and courses ----------------------------------------------
     flow.heading("1  Gewählte Module und Kurse")
-    columns = [
-        ("Kurs", 48, "l"),
-        ("Titel", 142, "l"),
-        ("Gruppe", 86, "l"),
-        ("Dozent:in", 98, "l"),
-        ("Termine", 34, "r"),
-        ("Prf.", 26, "r"),
-        ("Zeitraum", 77, "l"),
-    ]
+    exam_dates: dict[str, list[str]] = {}
+    for exam in summary.exams:
+        label = exam.datum.strftime("%d.%m.") if exam.datum else "ohne Datum"
+        if label not in exam_dates.setdefault(exam.course_code, []):
+            exam_dates[exam.course_code].append(label)
+    show_info = any(c.groups or c.group_open or c.code in exam_dates for c in courses)
+    if show_info:
+        columns = [
+            ("Kurs", 46, "l"),
+            ("Titel", 138, "l"),
+            ("Wann (typische Woche)", 126, "l"),
+            ("Dozent:in", 105, "l"),
+            ("Gruppe / Prüfung", 96, "l"),
+        ]
+    else:
+        columns = [("Kurs", 46, "l"), ("Titel", 170, "l"), ("Wann (typische Woche)", 150, "l"), ("Dozent:in", 145, "l")]
     for module in summary.modules:
         flow.ensure(70)
         flow.heading(module.label, 2)
         rows = []
         for course in module.courses:
-            group_text = ", ".join(course.groups)
-            if course.group_open:
-                group_text = (group_text + " " if group_text else "") + "(Gruppe noch offen)"
             title_text = course.title + (" (Zusatzmodul)" if course.zusatz else "")
-            lecturers = _shorten(", ".join(course.lecturers[:3]), 70) + (
-                " u. a." if len(course.lecturers) > 3 else ""
-            )
-            rows.append(
-                [
-                    _Cell(course.code, bold=True),
-                    title_text,
-                    group_text or "–",
-                    lecturers or "–",
-                    str(course.sessions),
-                    str(course.exams) if course.exams else "–",
-                    format_period(course.first_date, course.last_date) or "ohne Datum",
-                ]
-            )
+            row = [_Cell(course.code, bold=True), title_text, _when_text(course), _lecturer_text(course.lecturers) or "–"]
+            if show_info:
+                row.append(_info_text(course, exam_dates.get(course.code, [])) or "–")
+            rows.append(row)
         flow.table(columns, rows)
 
     # --- 2. exams ------------------------------------------------------------
@@ -833,37 +954,39 @@ def generate_plan_pdf(
     else:
         exam_rows = []
         for exam in exams:
-            title_text = f"{exam.title}{' *' if exam.slot_open else ''}"
-            exam_rows.append(
-                [
-                    _Cell(exam.datum.strftime("%d.%m.%Y") if exam.datum else "ohne Datum", bold=True),
-                    WEEKDAY_SHORT[exam.weekday_index],
-                    _time_label(exam.start, exam.end),
-                    _Cell(exam.course_code, bold=True),
-                    title_text,
-                    exam.room or "–",
-                ]
-            )
+            marks = (" *" if exam.slot_open else "") + (" **" if exam.merged > 1 else "")
+            row = [
+                _Cell(exam.datum.strftime("%d.%m.%Y") if exam.datum else "ohne Datum", bold=True),
+                WEEKDAY_SHORT[exam.weekday_index],
+                _time_label(exam.start, exam.end),
+                _Cell(exam.course_code, bold=True),
+                f"{exam.title}{marks}",
+            ]
+            if has_rooms:
+                row.append(exam.room or "–")
+            exam_rows.append(row)
         flow.table(
-            [
-                ("Datum", 62, "l"),
-                ("Tag", 28, "l"),
-                ("Zeit", 64, "l"),
-                ("Kurs", 52, "l"),
-                ("Prüfung", 235, "l"),
-                ("Raum", 70, "l"),
-            ],
+            [("Datum", 62, "l"), ("Tag", 28, "l"), ("Zeit", 64, "l"), ("Kurs", 52, "l"), ("Prüfung", 235 if has_rooms else 305, "l")]
+            + ([("Raum", 70, "l")] if has_rooms else []),
             exam_rows,
         )
         if any(e.slot_open for e in exams):
             flow.paragraph(
                 "* Zu dieser Prüfung gibt es mehrere Termine unter demselben Titel. Vermutlich hast du nur einen "
-                "davon (z. B. eigener Zeitslot) - bitte in der Vorlesung bzw. in myZHAW nachschauen.",
+                "davon (z. B. eigenes Zeitfenster) - bitte in der Vorlesung bzw. in myZHAW nachschauen.",
+                8,
+                color=MUTED,
+            )
+        if any(e.merged > 1 for e in exams):
+            flow.paragraph(
+                "** Dieser Termin gilt für mehrere Gruppen bzw. Durchführungen und ist hier nur einmal aufgeführt.",
                 8,
                 color=MUTED,
             )
 
     # --- 3. typical week -----------------------------------------------------
+    if flow.BOTTOM - flow.y < 350:
+        flow.new_page()  # the weekly plan should sit on one page, heading and grid together
     flow.heading("3  Typische Woche")
     flow.paragraph(
         "Wiederkehrende Zeitfenster deiner Kurse. Einzelne Ausnahmen und einmalige Termine stehen in der Terminliste "
@@ -879,19 +1002,22 @@ def generate_plan_pdf(
         flow.paragraph("Keine zeitlichen Überschneidungen zwischen deinen gewählten Kursen.", color=TEXT)
     else:
         flow.paragraph(
-            "Bei diesen Kursen liegen Termine gleichzeitig - du kannst nicht beide besuchen. Kurse derselben "
+            "Bei diesen Kursen liegen Termine gleichzeitig - du kannst nicht beide besuchen. Mögliche Lösung: eine "
+            "andere Gruppe wählen oder einen der Kurse in einem anderen Semester belegen. Kurse derselben "
             "Veranstaltung (z. B. verschiedene Gruppen) zählen nicht als Überschneidung.",
             8.5,
             color=MUTED,
         )
         conflict_rows = []
         for conflict in summary.conflicts:
-            dates = ", ".join(conflict.dates[:4]) + (f" u. a. ({conflict.count} Termine)" if conflict.count > 4 else "")
-            conflict_rows.append(
-                [conflict.a, conflict.b, str(conflict.count), dates + (" - evtl. nicht zutreffend" if conflict.tentative else "")]
-            )
+            when = conflict.when or (conflict.dates[0] if conflict.dates else "")
+            if conflict.group_dependent:
+                when += " (nur bei dieser Gruppenwahl)"
+            if conflict.tentative:
+                when += " (evtl. nicht zutreffend)"
+            conflict_rows.append([conflict.a, conflict.b, when, str(conflict.count)])
         flow.table(
-            [("Kurs A", 150, "l"), ("Kurs B", 150, "l"), ("Anzahl", 36, "r"), ("Beispiel-Termine", 175, "l")],
+            [("Kurs A", 140, "l"), ("Kurs B", 140, "l"), ("Erstes Beispiel", 190, "l"), ("Anzahl", 41, "r")],
             conflict_rows,
         )
 
@@ -912,33 +1038,29 @@ def generate_plan_pdf(
                 rows.append(_Band("Ohne Datum (nur Wochentag und Zeit laut Kursliste)"))
                 undated_band_added = True
             date_text = "–"
-        title_text = s.title + (f" - {s.group}" if s.group else "")
+        title_text = s.title + (f" - {s.group}" if s.group and not s.alternatives else "")
+        if s.alternatives:
+            title_text += f" - {_alternatives_text(s.alternatives)} (eine davon)"
         flags = []
         if s.is_exam:
-            flags.append("Prüfung" + (" *" if s.slot_open else ""))
+            flags.append("Prüfung" + (" *" if s.slot_open else "") + (" **" if s.merged > 1 else ""))
         if s.in_conflict:
-            flags.append("Konflikt")
-        rows.append(
-            [
-                date_text,
-                WEEKDAY_SHORT[s.weekday_index],
-                _time_label(s.start, s.end),
-                _Cell(s.course_code, bold=True),
-                _Cell(title_text, bold=s.is_exam),
-                s.room or "–",
-                _Cell(" · ".join(flags), bold=True, color=CORAL) if flags else "",
-            ]
-        )
+            flags.append("Konflikt mit " + s.conflict_with if s.conflict_with else "Konflikt")
+        row = [
+            date_text,
+            WEEKDAY_SHORT[s.weekday_index],
+            _time_label(s.start, s.end),
+            _Cell(s.course_code, bold=True),
+            _Cell(title_text, bold=s.is_exam),
+        ]
+        if has_rooms:
+            row.append(s.room or "–")
+        row.append(_Cell(" · ".join(flags), bold=True, color=CORAL) if flags else "")
+        rows.append(row)
     flow.table(
-        [
-            ("Datum", 38, "l"),
-            ("Tag", 24, "l"),
-            ("Zeit", 62, "l"),
-            ("Kurs", 48, "l"),
-            ("Titel / Gruppe", 213, "l"),
-            ("Raum", 44, "l"),
-            ("Hinweis", 82, "l"),
-        ],
+        [("Datum", 38, "l"), ("Tag", 24, "l"), ("Zeit", 62, "l"), ("Kurs", 48, "l"), ("Titel / Gruppe", 213 if has_rooms else 257, "l")]
+        + ([("Raum", 44, "l")] if has_rooms else [])
+        + [("Hinweis", 82 if has_rooms else 82, "l")],
         rows,
         size=7.5,
         highlight_color=CORAL,
@@ -947,22 +1069,77 @@ def generate_plan_pdf(
     return _finish(doc, created)
 
 
+def _when_text(course: PlanCourse) -> str:
+    """When a course typically takes place: weekday + time (+ how often), then period and session count."""
+    patterns = [p for p in course.patterns if p.count != 1] or course.patterns
+    one_offs = len(course.patterns) - len([p for p in course.patterns if p.count != 1])
+    lines = []
+    for p in patterns[:4]:
+        times = _time_label(p.start, p.end)
+        lines.append(f"{WEEKDAY_SHORT[p.weekday_index]} {times}" + (f" ({p.count}×)" if p.count > 1 else ""))
+    if len(patterns) > 4:
+        lines.append(f"+ {len(patterns) - 4} weitere Zeitfenster")
+    if patterns is not course.patterns and one_offs:
+        lines.append(f"+ {one_offs} Einzeltermin{'e' if one_offs != 1 else ''}")
+    if course.group_open and course.sessions_per_group:
+        lines.append("(je nach Gruppe)")
+    if not lines:
+        lines.append("nur Prüfung" if course.exams else "ohne Zeitangabe")
+    period = format_period(course.first_date, course.last_date)
+    count = (
+        f"{course.sessions} Termin{'e' if course.sessions != 1 else ''}"
+        + (" je Gruppe" if course.sessions_per_group else "")
+        if course.sessions
+        else ""
+    )
+    tail = " · ".join(part for part in (period, count) if part)
+    if tail:
+        lines.append(tail)
+    return "\n".join(lines)
+
+
+def _info_text(course: PlanCourse, exam_dates: list[str]) -> str:
+    """Group and exam information of a course for the "Gruppe / Prüfung" column."""
+    lines = []
+    if course.group_open:
+        lines.append("Gruppe noch offen" + (f" ({len(course.groups)} Gruppen)" if len(course.groups) >= 2 else ""))
+    elif course.groups:
+        lines.append(", ".join(course.groups))
+    if exam_dates:
+        lines.append("Prüfung: " + ", ".join(exam_dates[:3]) + (" u. a." if len(exam_dates) > 3 else ""))
+    return "\n".join(lines)
+
+
+def _lecturer_text(lecturers: list[str]) -> str:
+    """Up to three whole names (never cut in the middle of a name), then "u. a."."""
+    text = "; ".join(lecturers[:3])
+    return text + (" u. a." if len(lecturers) > 3 else "")
+
+
+def _alternatives_text(groups: list[str]) -> str:
+    """"Gruppe A / Gruppe B" - at most four, then how many more."""
+    shown = " / ".join(groups[:4])
+    return shown + (f" u. a. ({len(groups)})" if len(groups) > 4 else "")
+
+
 def _attention_notes(summary: PlanSummary) -> list[str]:
     notes: list[str] = []
     if summary.conflicts:
         n = len(summary.conflicts)
         notes.append(f"{n} Überschneidung{'en' if n != 1 else ''} zwischen Kursen - Details in Abschnitt 4.")
     if summary.undecided_courses:
+        titles = {c.code: c.label for c in summary.courses}
+        named = "; ".join(titles.get(code, code) for code in summary.undecided_courses)
         notes.append(
-            "Gruppe noch nicht gewählt bei: "
-            + ", ".join(summary.undecided_courses)
-            + ". Alle Gruppen sind im Plan enthalten, besucht wird nur eine - nach der Einteilung neu erstellen."
+            f"Gruppe noch nicht gewählt bei: {named}. Jedes Zeitfenster der Gruppen steht in diesem Plan nur einmal "
+            "(\"eine davon\"), die Termine sind je Gruppe gezählt. Sobald du deine Gruppe kennst: Auswahl anpassen "
+            "und den Plan neu erstellen. Der Kalenderexport enthält vorläufig alle Gruppen."
         )
     if summary.slot_exam_courses:
         notes.append(
             "Mehrere Prüfungstermine mit gleichem Titel bei: "
             + ", ".join(summary.slot_exam_courses)
-            + " (vermutlich nur ein Zeitslot pro Person)."
+            + " (vermutlich nur ein Zeitfenster pro Person)."
         )
     if summary.undated_count:
         notes.append(
