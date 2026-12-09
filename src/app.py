@@ -1042,11 +1042,14 @@ def render_export_section(modules: List) -> None:
             semester_start, _semester_end = _semester_date_bounds(
                 st.session_state.get("processed_modules") or modules
             )
+            # The semester ("FS27") also goes into the calendar name and the document title, so
+            # a second semester imported later is not mistaken for the first one.
+            semester_suffix = f" {semester_label(semester_start)}" if semester_label(semester_start) else ""
             ics_bytes = _build_export_file(
                 "ICS",
                 lambda: generate_ics_download(
                     modules,
-                    calendar_name=t("export.calendar_name"),
+                    calendar_name=t("export.calendar_name") + semester_suffix,
                     fallback_date=semester_start,
                     undecided_courses=undecided_courses,
                 ),
@@ -1058,7 +1061,7 @@ def render_export_section(modules: List) -> None:
                 ),
             )
             pdf_bytes = (
-                _build_export_file("PDF", lambda: generate_plan_pdf(summary, title=t("export.pdf_title")))
+                _build_export_file("PDF", lambda: generate_plan_pdf(summary, title=t("export.pdf_title") + semester_suffix))
                 if settings.SHOW_PLAN_DOCUMENT_EXPORT
                 else None
             )

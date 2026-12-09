@@ -132,6 +132,20 @@ def _recording(*a, **k):
     return data
 app.generate_plan_pdf = _recording
 """
+RECORD_NAMES = """
+import builtins
+builtins._captured_names = {}
+_orig_pdf = app.generate_plan_pdf
+_orig_ics = app.generate_ics_download
+def _rec_pdf(*a, **k):
+    builtins._captured_names["pdf"] = k.get("title")
+    return _orig_pdf(*a, **k)
+def _rec_ics(*a, **k):
+    builtins._captured_names["ics"] = k.get("calendar_name")
+    return _orig_ics(*a, **k)
+app.generate_plan_pdf = _rec_pdf
+app.generate_ics_download = _rec_ics
+"""
 BREAK_PDF = """
 def _boom(*a, **k):
     raise RuntimeError("pdf exploded")
@@ -159,6 +173,22 @@ def test_downloads_are_grouped_by_purpose_in_this_order():
         app.t("export.download_excel"),
         app.t("export.download_pdf"),
     ]
+
+
+def test_semester_is_part_of_the_calendar_name_and_the_document_title():
+    # A second semester imported later must not be mistaken for the first one.
+    import builtins
+
+    originals = (app.generate_plan_pdf, app.generate_ics_download)
+    try:
+        run_app(small_module(), ["SM1"], extra=RECORD_NAMES)  # small_module() starts in March 2027
+        names = dict(builtins._captured_names)
+    finally:
+        app.generate_plan_pdf, app.generate_ics_download = originals
+        if hasattr(builtins, "_captured_names"):
+            del builtins._captured_names
+    assert names["pdf"] == f"{app.t('export.pdf_title')} FS27"
+    assert names["ics"] == f"{app.t('export.calendar_name')} FS27"
 
 
 def test_summary_section_disappears_with_the_pdf_switch_off():
