@@ -38,7 +38,7 @@ Besonders unterstützt werden:
 - Konfliktanalyse-Tab, Karte **"Gruppen im Detail"**: pro Gruppe eines gewählten Kurses, ob sie frei ist oder mit welchen anderen Kursen sie kollidiert (z. B. "AKP10-1 (3x)"), plus Hinweise wie "ohne Konflikt wärst du in Gruppe B". Auch bereits abgewählte Gruppen erscheinen dort, als "Was wäre wenn"-Information.
 - Der Upload meldet Zeilen, die wegen ungültiger Werte (z. B. unvollständige Uhrzeit) nicht importiert werden konnten, mit der Anzahl in der Oberfläche - nicht mehr nur im Server-Log. Eine unbrauchbare Datei (fehlende Pflichtspalten) wird als solche gemeldet und nicht als "unerwarteter Fehler".
 - **Upload-Schutz:** erlaubt sind nur `.xlsx` und `.csv` bis **10 MB** (`MAX_UPLOAD_MB` in `src/app_settings.py`, zusätzlich `maxUploadSize` in `.streamlit/config.toml`; ein Test stellt sicher, dass beide Werte übereinstimmen). Die App prüft das selbst, bevor die Datei geöffnet wird (`data_loader.validate_upload`): Grösse, Dateityp passend zum Inhalt, leere Dateien sowie Zip-Bomben (zu viele Einträge, extreme Kompression, riesige entpackte Grösse). Ältere `.xls`-Dateien werden mit einem Hinweis abgelehnt (in Excel als `.xlsx` speichern); die dafür nötige Bibliothek gehört nicht zum Projekt. Zusätzlich gelten höchstens `MAX_UPLOAD_ROWS` (5000) Datenzeilen. CSV-Dateien werden so gelesen, wie Excel sie in der Schweiz speichert (UTF-8, UTF-16 oder Windows-1252; Trennzeichen `;`, Tab oder `,`). Steuerzeichen im Dateiinhalt werden entfernt; Text, der mit `=` beginnt, landet im Excel-Export nie als Formel, und Zeilenumbrüche im Text können keine zusätzlichen Zeilen in die ICS-Datei einschleusen. Eine abgelehnte Datei bleibt nie halb geladen: die vorherige Datei wird verworfen und die Fehlermeldung bleibt sichtbar, ohne dass die Datei bei jedem Klick erneut gelesen wird. Fehlermeldungen erscheinen in der gewählten Sprache. (Die Meldungen des Browsers selbst bei zu grossen Dateien oder `.xls` sind von Streamlit und englisch.)
-- **Export-Reiter** (neben "Konfliktanalyse"): zeigt nochmals alle gewählten Module und Kurse (mit Gruppen, Terminen, Zeitraum) und bietet den Kalender-Export (ICS für Outlook & Co.) sowie Excel zum Download an - ohne Bestätigungs-Häkchen, sobald etwas gewählt ist. Ohne ausgewählte Module gibt es nur einen Hinweis (nie den Export des gesamten Kurskatalogs). Eine **PDF-Planübersicht** (Module/Kurse, Prüfungstermine, typische Woche, Überschneidungen, alle Termine nach Kalenderwoche; `src/plan_document.py`) ist fertig entwickelt und getestet, aber per `SHOW_PLAN_DOCUMENT_EXPORT = False` noch ausgeblendet.
+- **Export-Reiter** (neben "Konfliktanalyse"): Der Reiter beginnt mit einer Statuszeile - entweder "Alles bereit" oder konkrete Hinweise (Überschneidungen, noch offene Gruppen, Termine ohne Datum) - und zeigt erst danach die Downloads: Kalenderdatei für Outlook & Co. (ICS, mit Anzahl der Einträge) und Excel. Darunter eine ausklappbare Anleitung "So kommt der Plan in deinen Kalender" (Outlook, Google, Apple; am besten in einen neuen Kalender importieren, bei Änderungen zuerst den alten löschen) und, ebenfalls eingeklappt, die Übersicht aller gewählten Module und Kurse (Gruppen, Termine, Zeitraum). Dateinamen tragen das Semester (z. B. `ZHAW_Stundenplan_FS27.ics`). Es gibt kein Bestätigungs-Häkchen; ohne ausgewählte Module erscheint nur ein Hinweis (nie der Export des gesamten Kurskatalogs). Ausserhalb von Deutsch weist ein Hinweis darauf hin, dass Kalendereinträge und PDF deutsch bleiben (wie die ZHAW-Kursliste). Eine **PDF-Planübersicht** (Module/Kurse, Prüfungstermine, typische Woche, Überschneidungen, alle Termine nach Kalenderwoche; `src/plan_document.py`) ist fertig entwickelt und getestet, aber per `SHOW_PLAN_DOCUMENT_EXPORT = False` noch ausgeblendet.
 - **Grosse Module (ab 5 Kursen, z. B. A11)** starten ohne vorgewählte Kurse: man hakt nur die Kurse an, die man besucht - Vorschau und Konfliktanalyse enthalten dadurch nur diese. Kleinere Module starten wie bisher mit allen Kursen.
 - **Schnellstart-Karte** (oben): ein Einleitungssatz, die drei Schritte, Dauer/Voraussetzung in einer Zeile und der Hinweis "ersetzt keine Kursanmeldung"; Details zur Kursliste hinter einem "ℹ️ Hilfe"-Button. Die Karte klappt sich nach dem ersten Upload von selbst zu (ausklappbar bleibt sie).
 - Die Auswahltabellen in Schritt 2 zeigen nur noch die für Studierende relevanten Spalten (Modulgruppe, Kurse, Termine, Prüfungen, Zeitraum); der interne "Modul-Key" ist ausgeblendet, die Spalte "Quelle" erscheint nur, wenn eine Zusatzliste hochgeladen wurde.
@@ -68,12 +68,14 @@ Besonders unterstützt werden:
 	- XLSX
 	- PDF-Planübersicht (`src/plan_document.py` auf dem eigenen Mini-PDF-Writer `src/pdf_writer.py`, ohne zusätzliche Abhängigkeit; noch ausgeblendet, siehe `SHOW_PLAN_DOCUMENT_EXPORT`)
 	- ICS (alle aktuell ausgewählten Termine, chronologisch sortiert):
-		- Titel bleibt schlank, nur Prüfungen (⚠️) und Termine ohne Datum (❓) werden optisch markiert
-		- Beschreibung mit Dozent:in, Modul-/Kurs-Nr, Modulart, ECTS, Anwesenheitspflicht
+		- Titel bleibt schlank, nur Prüfungen (⚠️), Termine ohne Datum (❓) und noch nicht gewählte Gruppen (Gruppe offen) werden markiert
+		- Beschreibung mit Dozent:in, Modul-/Kurs-Nr, Modulart, ECTS, Anwesenheitspflicht; Umlaute bleiben erhalten, Sonderzeichen und Zeilenumbrüche aus der Kursliste können die Datei nicht verfälschen
+		- Ort (`LOCATION`) nur, wenn ein Raum bekannt ist
 		- Prüfungen: 2 Erinnerungen (1 Tag + 2 Std. vorher), reguläre Termine ohne zusätzliche Erinnerung (nutzt den Kalender-Standard)
 		- Kategorien pro Kursnummer für automatische Farbcodierung in Outlook/Apple Kalender
 		- Termine ohne erkennbares Datum werden als ganztägiger, nicht-blockierender Platzhalter markiert statt stillschweigend zu fehlen
-		- stabile UIDs: erneuter Export derselben Auswahl aktualisiert bestehende Kalendereinträge statt Duplikate zu erzeugen
+		- stabile UIDs (inkl. Gruppe): erneuter Export derselben Auswahl aktualisiert bestehende Kalendereinträge statt Duplikate zu erzeugen
+		- Termine mit noch offener Gruppe sind "Frei" (nicht blockierend), damit der Kalender keine Phantom-Belegung zeigt
 - Mehrsprachigkeit (de/en/fr) über zentrale i18n-Keys
 - Umfrage-Tab am rechten Bildschirmrand mit Link und QR-Code; der bisherige E-Mail-/Bug-Tab kann in den Einstellungen wieder aktiviert werden.
 
@@ -83,6 +85,8 @@ Besonders unterstützt werden:
 - Import/Bereinigung: [src/data_loader.py](src/data_loader.py)
 - Domänenmodell: [src/models.py](src/models.py)
 - Konfliktlogik: [src/scheduler.py](src/scheduler.py)
+- Kurs- und Modullogik ohne Streamlit (Kursvarianten, Gruppen, Semestergrenzen, Prüfungsmarkierung, Wochentag-Spuren): [src/course_logic.py](src/course_logic.py)
+- Sprachwechsel: [src/language_state.py](src/language_state.py) übersetzt die gespeicherten Auswahlen (Ja/Nein, Modus, Sortierung, Wochentage), damit sie beim Wechsel de/en/fr erhalten bleiben
 - Exportlogik: [src/export.py](src/export.py), PDF-Planübersicht: [src/plan_document.py](src/plan_document.py) und [src/pdf_writer.py](src/pdf_writer.py)
 - Übersetzungen: [src/i18n.py](src/i18n.py)
 - i18n-Konventionen: [docs/i18n-README.md](docs/i18n-README.md)
@@ -221,7 +225,7 @@ pytest:
 pytest -q
 ```
 
-572 Tests über 17 Dateien (`tests/test_models.py`, `tests/test_scheduler.py`, `tests/test_export.py`, `tests/test_i18n.py`, `tests/test_data_loader.py`, `tests/test_zusatzmodule_fixtures.py`, `tests/test_zusatzmodule_allowlist.py`, `tests/test_deployment_config.py`, `tests/test_app_helpers.py`, `tests/test_upload_guard.py`, `tests/test_audit_hardening.py` u. a.), inkl. Konsistenzcheck der de/en/fr-Übersetzungen (deckt auch die `feedback.*`-Keys des Feedback-Tabs ab), Fehlerpfaden (fehlende Pflichtspalten, komplett ungültige Daten), mehrerer Regressionstests für real gefundene Bugs (NaT-Datumsabsturz, ICS-Export liess Termine ohne Datum verschwinden, `requirements.txt`-numpy-Pin), der umfangreichen Zusatzmodul-/Passerellen-Tests gegen realistisch grosse, aus den echten HS26-Katalogen fiktionalisierte Testdaten (Wochentag-Ableitung, `ist_zusatzmodul`-Kennzeichnung, Konflikterkennung über Haupt- und Zusatzliste hinweg, Modul-Nr.-Kollisionsszenario, Export bei realistischem Umfang) sowie gezielter Tests für die wenigen reinen (oder nur lesend auf `st.session_state` zugreifenden), Streamlit-unabhängigen Hilfsfunktionen in `src/app.py` (Kurznamen-Kürzung, Kurs-Nr-Kacheltext, Pruefungseinsicht-Erkennung, Quelle-Spalte, Schritt-3-Wochensortierung/Prüfungs- und Konflikt-Markierung, "versteckte Auswahl durch aktive Filter"-Zähler, Wochenplan-Gantt-Kurzcode, Überlappungs-Chart-Kurzlabel). Volle Details, welche Datei was abdeckt und was bewusst nicht getestet ist: [docs/TESTING-README.md](docs/TESTING-README.md).
+624 Tests über 17 Dateien (`tests/test_models.py`, `tests/test_scheduler.py`, `tests/test_export.py`, `tests/test_i18n.py`, `tests/test_data_loader.py`, `tests/test_zusatzmodule_fixtures.py`, `tests/test_zusatzmodule_allowlist.py`, `tests/test_deployment_config.py`, `tests/test_app_helpers.py`, `tests/test_upload_guard.py`, `tests/test_audit_hardening.py`, `tests/test_language_state.py`, `tests/test_export_tab_ux.py`, `tests/test_plan_document.py` u. a.), inkl. Konsistenzcheck der de/en/fr-Übersetzungen (deckt auch die `feedback.*`-Keys des Feedback-Tabs ab), Fehlerpfaden (fehlende Pflichtspalten, komplett ungültige Daten), mehrerer Regressionstests für real gefundene Bugs (NaT-Datumsabsturz, ICS-Export liess Termine ohne Datum verschwinden, `requirements.txt`-numpy-Pin), der umfangreichen Zusatzmodul-/Passerellen-Tests gegen realistisch grosse, aus den echten HS26-Katalogen fiktionalisierte Testdaten (Wochentag-Ableitung, `ist_zusatzmodul`-Kennzeichnung, Konflikterkennung über Haupt- und Zusatzliste hinweg, Modul-Nr.-Kollisionsszenario, Export bei realistischem Umfang) sowie gezielter Tests für die wenigen reinen (oder nur lesend auf `st.session_state` zugreifenden), Streamlit-unabhängigen Hilfsfunktionen in `src/app.py` (Kurznamen-Kürzung, Kurs-Nr-Kacheltext, Pruefungseinsicht-Erkennung, Quelle-Spalte, Schritt-3-Wochensortierung/Prüfungs- und Konflikt-Markierung, "versteckte Auswahl durch aktive Filter"-Zähler, Wochenplan-Gantt-Kurzcode, Überlappungs-Chart-Kurzlabel). Volle Details, welche Datei was abdeckt und was bewusst nicht getestet ist: [docs/TESTING-README.md](docs/TESTING-README.md).
 
 ## Testdaten
 
@@ -251,10 +255,14 @@ zhaw-msc-psy_timetable-planner/
 │   └── TESTING-README.md
 ├── src/
 │   ├── app.py
+│   ├── course_logic.py
 │   ├── data_loader.py
 │   ├── export.py
 │   ├── i18n.py
+│   ├── language_state.py
 │   ├── models.py
+│   ├── pdf_writer.py
+│   ├── plan_document.py
 │   └── scheduler.py
 ├── tests/
 │   ├── fixtures/

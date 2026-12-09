@@ -37,6 +37,12 @@ README).
 | `tests/test_upload_guard.py` | Upload guard: `data_loader.validate_upload` (size, type vs. content, zip bombs), the `.streamlit/config.toml` `maxUploadSize` = `MAX_UPLOAD_MB` consistency check, and the guard's behaviour through `app.handle_file_upload`. |
 | `tests/test_audit_hardening.py` | Findings of the 2026-12 quality audit: CSV encodings/delimiters (cp1252, UTF-16, BOM), row limit, control-character cleaning, ECTS text variants, a rejected upload leaving no half-loaded state (and the stored failure marker), no exception text shown to users, ICS line-break injection, Excel formula injection, per-format export errors, sweep-based conflict search checked against the former brute-force result (random data, order included) plus `max_pairs` and a speed bound, undecided-group detection with two kinds of choice, and an AppTest regression for the absence period after a new file from another semester. |
 
+| `tests/test_language_state.py` | `src/language_state.py`: choices stored in widget state survive a de/en/fr switch (single values, lists such as the weekday filter, the per-half-day dictionary, editor keys that must be reset), unknown values and an unchanged language are left alone, plus an AppTest regression for the whole round trip. |
+| `tests/test_export_tab_and_big_modules.py` | The Export tab with AppTest: no confirmation gate, nothing offered without a selection, the PDF hidden unless `SHOW_PLAN_DOCUMENT_EXPORT`, the sidebar placement, plus the big-module rule (modules with 5+ courses start unticked) and the A11 phantom-conflict regression. |
+| `tests/test_export_tab_ux.py` | What a student sees in the Export tab: "all set" line vs. warnings for clashes / undecided groups / undated sessions above the downloads, downloads before the collapsed details, the calendar how-to, the calendar entry count, semester-based file names (`course_logic.semester_label`), the language note outside German. |
+| `tests/test_plan_document.py`, `tests/test_pdf_writer.py` | The PDF plan overview (`src/plan_document.py` on `src/pdf_writer.py`): structure and numbers of the plan summary (open groups are not counted as booked), wording of notes and exam/lecturer/room texts, page layout rules (keep-with-next, boxes), and the dependency-free PDF writer (valid file structure, text encoding, page breaks). |
+| `tests/test_wake_streamlit.py` | The keep-alive helper for the hosted app (`docs/STREAMLIT-WAKE-README.md`). |
+
 Rule of thumb used when writing these: if a test needs to construct a
 `ZHAWModule` directly to isolate one behaviour, it belongs in the
 `test_models.py` / `test_scheduler.py` / `test_export.py` style (narrow,
@@ -930,6 +936,12 @@ alle Tabs prüfen (erwartet: keine `stException`, A11 mit Wahl je Gruppe/Halbkla
   grosse Module starten ohne vorgewählte Kurse, Anhaken/Abhaken, Konflikt erst bei beiden kollidierenden Kursen,
   Zurücksetzen beim erneuten Wählen, Prüfungs-Slot-Hinweis nur für gewählte Kurse; Export-Reiter (Position, kein
   Bestätigungs-Häkchen, Übersicht, ICS/Excel immer, PDF nur mit Flag, Hinweise ohne Auswahl/Datei, Sidebar-Variante).
+- `tests/test_export_tab_ux.py` (AppTest): Statuszeile "Alles bereit" bzw. Warnungen (Überschneidungen, offene Gruppen) *über*
+  den Downloads, Downloads vor den eingeklappten Details, Kalender-Anleitung (Outlook/Google/Apple, neuer Kalender,
+  erneuter Import), Zeile mit Anzahl Kalendereinträge, Semester im Dateinamen, Sprachhinweis nur ausserhalb von Deutsch.
+- `tests/conftest.py`: eine autouse-Fixture setzt die Settings-Schalter `SHOW_PLAN_DOCUMENT_EXPORT` und
+  `EXPORT_SECTION_PLACEMENT` nach jedem Test auf den ausgelieferten Wert zurück. Grund: AppTest-Skripte stellen sie
+  modulweit um; ohne Reset schlug `test_export_tab_ux.py` nur in der Gesamtsuite fehl (Reihenfolge-Abhängigkeit).
 - `tests/test_scheduler.py`: Regression - `find_time_conflicts` stürzte mit `TypeError` ab, wenn eine datierte und eine
   undatierte Zeile am selben Wochentag überlappten (Sortierung von Signaturen mit `None`-Datum); jetzt `frozenset`.
 - Manuell (Playwright, echte MSc-FS27-Datei): A11 wählen -> keine Kurse vorgewählt; A11-1/A11-2 anhaken -> 22 Termine,
