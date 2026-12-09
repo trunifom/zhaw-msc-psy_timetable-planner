@@ -104,6 +104,7 @@ def validate_upload(filename: str, data: bytes, max_bytes: int) -> str:
     extension, and zip bombs (too many entries, extreme compression ratio or
     huge decompressed size inside the .xlsx).
     """
+    import codecs
     import io
     import zipfile
 
@@ -124,7 +125,9 @@ def validate_upload(filename: str, data: bytes, max_bytes: int) -> str:
         )
 
     if extension == ".csv":
-        if b"\x00" in data[:8192]:
+        # UTF-16 text (Excel's "Unicode text") legitimately contains NUL bytes; read_csv_bytes() decodes it by its BOM.
+        is_utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+        if b"\x00" in data[:8192] and not is_utf16:
             raise UploadRejectedError("CSV file contains binary data.", i18n_key="upload.error_not_csv")
         return extension
 
