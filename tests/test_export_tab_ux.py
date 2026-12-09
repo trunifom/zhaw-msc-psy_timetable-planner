@@ -9,6 +9,7 @@ from datetime import date
 import pytest
 
 import app
+import export_tab
 from course_logic import semester_label
 from i18n import TEXTS, get_text
 
@@ -122,39 +123,43 @@ def test_no_ascii_transliteration_or_excel_wording_in_user_texts():
 # ---------------------------------------------------------------- sections by purpose, PDF, bridge
 
 # Snippets run inside the AppTest script (see run_app(extra=...)). They patch
-# the shared `app` module, so each test restores the original in `finally`.
+# the module that builds the files (`export_tab`), so each test restores the original in `finally`.
 RECORD_PDF = """
 import builtins
-_original_pdf = app.generate_plan_pdf
+import export_tab
+_original_pdf = export_tab.generate_plan_pdf
 def _recording(*a, **k):
     data = _original_pdf(*a, **k)
     builtins._captured_pdf = data
     return data
-app.generate_plan_pdf = _recording
+export_tab.generate_plan_pdf = _recording
 """
 RECORD_NAMES = """
 import builtins
+import export_tab
 builtins._captured_names = {}
-_orig_pdf = app.generate_plan_pdf
-_orig_ics = app.generate_ics_download
+_orig_pdf = export_tab.generate_plan_pdf
+_orig_ics = export_tab.generate_ics_download
 def _rec_pdf(*a, **k):
     builtins._captured_names["pdf"] = k.get("title")
     return _orig_pdf(*a, **k)
 def _rec_ics(*a, **k):
     builtins._captured_names["ics"] = k.get("calendar_name")
     return _orig_ics(*a, **k)
-app.generate_plan_pdf = _rec_pdf
-app.generate_ics_download = _rec_ics
+export_tab.generate_plan_pdf = _rec_pdf
+export_tab.generate_ics_download = _rec_ics
 """
 BREAK_PDF = """
+import export_tab
 def _boom(*a, **k):
     raise RuntimeError("pdf exploded")
-app.generate_plan_pdf = _boom
+export_tab.generate_plan_pdf = _boom
 """
 BREAK_ICS = """
+import export_tab
 def _boom(*a, **k):
     raise ValueError("ics exploded")
-app.generate_ics_download = _boom
+export_tab.generate_ics_download = _boom
 """
 
 
@@ -179,12 +184,12 @@ def test_semester_is_part_of_the_calendar_name_and_the_document_title():
     # A second semester imported later must not be mistaken for the first one.
     import builtins
 
-    originals = (app.generate_plan_pdf, app.generate_ics_download)
+    originals = (export_tab.generate_plan_pdf, export_tab.generate_ics_download)
     try:
         run_app(small_module(), ["SM1"], extra=RECORD_NAMES)  # small_module() starts in March 2027
         names = dict(builtins._captured_names)
     finally:
-        app.generate_plan_pdf, app.generate_ics_download = originals
+        export_tab.generate_plan_pdf, export_tab.generate_ics_download = originals
         if hasattr(builtins, "_captured_names"):
             del builtins._captured_names
     assert names["pdf"] == f"{app.t('export.pdf_title')} FS27"
@@ -201,13 +206,13 @@ def test_the_offered_pdf_is_a_valid_document_with_the_chosen_courses():
 
     from .test_pdf_writer import page_texts, parse_pdf
 
-    original = app.generate_plan_pdf
+    original = export_tab.generate_plan_pdf
     try:
         at = run_app(small_module(), ["SM1"], extra=RECORD_PDF)
         assert not at.exception
         data = builtins._captured_pdf
     finally:
-        app.generate_plan_pdf = original
+        export_tab.generate_plan_pdf = original
         if hasattr(builtins, "_captured_pdf"):
             del builtins._captured_pdf
     pages = parse_pdf(data)["pages"]
@@ -216,11 +221,11 @@ def test_the_offered_pdf_is_a_valid_document_with_the_chosen_courses():
 
 
 def test_a_failing_pdf_build_only_loses_the_pdf():
-    original = app.generate_plan_pdf
+    original = export_tab.generate_plan_pdf
     try:
         at = run_app(small_module(), ["SM1"], extra=BREAK_PDF)
     finally:
-        app.generate_plan_pdf = original
+        export_tab.generate_plan_pdf = original
     assert not at.exception
     labels = download_labels(at)
     assert app.t("export.download_ics") in labels and app.t("export.download_excel") in labels
@@ -230,11 +235,11 @@ def test_a_failing_pdf_build_only_loses_the_pdf():
 
 
 def test_a_failing_calendar_build_keeps_excel_and_pdf():
-    original = app.generate_ics_download
+    original = export_tab.generate_ics_download
     try:
         at = run_app(small_module(), ["SM1"], extra=BREAK_ICS)
     finally:
-        app.generate_ics_download = original
+        export_tab.generate_ics_download = original
     assert not at.exception
     labels = download_labels(at)
     assert app.t("export.download_ics") not in labels

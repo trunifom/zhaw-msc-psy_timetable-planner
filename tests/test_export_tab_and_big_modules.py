@@ -20,6 +20,7 @@ from streamlit.testing.v1 import AppTest
 
 import app
 import course_logic
+from export import generate_ics_download
 from models import ZHAWModule
 from scheduler import find_time_conflicts
 
@@ -276,7 +277,7 @@ def test_export_files_contain_only_the_ticked_courses():
     at.checkbox(key="include_component_BIG1::BIG1-4").check()
     at.run()
     selection = at.session_state["selected_modules"]
-    ics = app.generate_ics_download(selection, calendar_name="x").decode("utf-8")
+    ics = generate_ics_download(selection, calendar_name="x").decode("utf-8")
     assert ics.count("BEGIN:VEVENT") == 2
     assert "Kurs 4" in ics and "Kurs 5" not in ics and "Kurs 1" not in ics
 

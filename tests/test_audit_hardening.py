@@ -18,6 +18,8 @@ from streamlit.testing.v1 import AppTest
 
 import app
 import data_loader as dl
+import export_tab
+import upload_section
 from export import generate_excel_download, generate_ics_download, prepare_timetable_for_export
 from models import ZHAWModule
 from scheduler import find_time_conflicts
@@ -197,7 +199,7 @@ def test_unexpected_error_does_not_leak_exception_text(clean_session, monkeypatc
     def boom(*args, **kwargs):
         raise RuntimeError("geheimer interner Pfad C:/server/secret")
 
-    monkeypatch.setattr(app, "load_schedule_from_dataframe", boom)
+    monkeypatch.setattr(upload_section, "load_schedule_from_dataframe", boom)
     app.handle_file_upload(_FakeUpload("liste.csv", csv_text().encode("utf-8")))
     assert clean_session["error"] == [app.t("upload.unexpected_error")]
     assert "secret" not in clean_session["error"][0]
@@ -393,15 +395,15 @@ def test_clamp_session_date_helper(monkeypatch):
 
 def test_export_tab_keeps_the_other_downloads_when_one_format_fails(monkeypatch):
     shown = {"error": [], "download": []}
-    monkeypatch.setattr(app, "generate_excel_download", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(export_tab, "generate_excel_download", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     monkeypatch.setattr(app.st, "error", lambda msg, *a, **k: shown["error"].append(msg))
     monkeypatch.setattr(app.st, "download_button", lambda *a, **k: shown["download"].append(k.get("key")))
     for name in ("subheader", "markdown", "caption", "warning", "success", "dataframe", "metric", "write", "info"):
         monkeypatch.setattr(app.st, name, lambda *a, **k: None)
-    monkeypatch.setattr(app, "_render_export_counts", lambda summary: None)
-    monkeypatch.setattr(app, "_render_export_details", lambda summary: None)
-    monkeypatch.setattr(app, "_render_calendar_howto", lambda: None)
+    monkeypatch.setattr(export_tab, "_render_export_counts", lambda summary: None)
+    monkeypatch.setattr(export_tab, "_render_export_details", lambda summary: None)
+    monkeypatch.setattr(export_tab, "_render_calendar_howto", lambda: None)
     monkeypatch.setattr(app.st, "spinner", lambda *a, **k: __import__("contextlib").nullcontext())
-    app.render_export_section(semester(2027))
+    export_tab.render_export_section(semester(2027))
     assert shown["download"] == ["download_ics", "download_pdf"]  # Excel failed, the other two stay
     assert shown["error"] == [app.t("export.error_format", format="Excel")]
