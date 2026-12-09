@@ -560,7 +560,7 @@ def test_lecturers_are_deduplicated_across_rows_and_never_cut_mid_name():
 def test_when_text_lists_weekday_time_period_and_count():
     summary = pdoc.build_plan_summary(weekly(3))
     text = pdoc._when_text(summary.courses[0])
-    assert "Mo 08:15-10:00 (3×)" in text
+    assert "Mo 08:15–10:00 (3×)" in text
     assert "01.03.–15.03.2027" in text and "3 Termine" in text
 
 
@@ -576,7 +576,7 @@ def test_when_text_marks_open_groups():
 def test_when_text_lists_one_off_dates_separately():
     rows = weekly(3) + weekly(1, wochentag="freitag", start_date=date(2027, 5, 7))
     text = pdoc._when_text(pdoc.build_plan_summary(rows).courses[0])
-    assert "Mo 08:15-10:00 (3×)" in text and "+ 1 Einzeltermin" in text
+    assert "Mo 08:15–10:00 (3×)" in text and "+ 1 Einzeltermin" in text
 
 
 def test_room_column_is_hidden_when_no_session_has_a_room():
@@ -592,7 +592,7 @@ def test_conflict_names_the_partner_and_the_first_clash():
     summary = pdoc.build_plan_summary(a + b)
     assert {s.conflict_with for s in summary.sessions} == {"A1-1", "B1-1"}
     conflict = summary.conflicts[0]
-    assert conflict.when == "Mo 01.03.: 08:15-10:00 und 09:00-11:00" and not conflict.group_dependent
+    assert conflict.when == "Mo 01.03.: 08:15–10:00 und 09:00–11:00" and not conflict.group_dependent
     text = all_text(build_pdf(a + b))
     assert "Konflikt mit B1-1" in text and "Konflikt mit A1-1" in text
     assert "Erstes Beispiel" in text
@@ -635,3 +635,42 @@ def test_pdf_safe_removes_control_characters_but_keeps_words_apart():
     assert pdoc._pdf_safe("a\tb\r\nc\u2028d") == "a b c d"
     assert pdoc._pdf_safe("Null\x00byte\x07 und \x1besc \x85") == "Nullbyte und esc "
     assert pdoc._pdf_safe("Äöü é") == "Äöü é"
+
+
+def test_pdf_safe_keeps_line_breaks_only_when_asked():
+    # Table cells and paragraphs are multi-line on purpose (one line per weekly window);
+    # headings and legend entries must never contain a line break.
+    assert pdoc._pdf_safe("a\nb\r\nc\u2028d") == "a b c d"
+    assert pdoc._pdf_safe("a\nb\r\nc\u2028d", multiline=True) == "a\nb\nc\nd"
+    assert pdoc._pdf_safe("a\tb\x00c\n", multiline=True) == "a bc\n"
+
+
+def test_a_course_with_two_weekly_windows_gets_one_line_per_window_in_the_pdf():
+    # Regression: _pdf_safe once turned every line break into a space, so the
+    # "when" cell ran together into one block of text.
+    rows = weekly(3) + weekly(2, wochentag="mittwoch", startzeit="10:15", endzeit="12:00", start_date=date(2027, 3, 3))
+    runs = all_text(build_pdf(rows)).split("\n")
+    assert "Mo 08:15–10:00 (3×)" in runs
+    assert "Mi 10:15–12:00 (2×)" in runs
+
+
+def test_first_page_has_a_contents_line_and_later_pages_a_running_title():
+    rows = []
+    for i in range(60):
+        rows += weekly(3, modulname=f"Kurs {i}", kurs_nr=f"K{i}-1", modul_nr=f"K{i}", start_date=date(2027, 3, 1) + timedelta(days=i % 5))
+    pages = parse_pdf(build_pdf(rows, title="Plan Anna"))["pages"]
+    assert len(pages) >= 3
+    assert any(run.startswith("Inhalt:") for run in page_texts(pages[0]))
+    for later in pages[1:]:
+        assert "Plan Anna" in page_texts(later)  # running title: a loose printed sheet says whose plan it is
+    assert sum(run == "Plan Anna" for run in page_texts(pages[0])) == 1  # page 1 has only the large title
+
+
+def test_every_course_colour_is_readable_with_white_text():
+    def luminance(color):
+        lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in color]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    for color in pdoc.COURSE_COLORS:
+        assert 1.05 / (luminance(color) + 0.05) >= 4.5, color
+    assert len(set(pdoc.COURSE_COLORS)) == len(pdoc.COURSE_COLORS)

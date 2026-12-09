@@ -474,6 +474,9 @@ COURSE_COLORS = [
     (96 / 255, 80 / 255, 20 / 255),
     (74 / 255, 85 / 255, 104 / 255),
     (122 / 255, 31 / 255, 61 / 255),
+    (86 / 255, 114 / 255, 18 / 255),
+    (110 / 255, 64 / 255, 150 / 255),
+    (150 / 255, 72 / 255, 40 / 255),
 ]
 
 _REPLACEMENTS = {
@@ -482,16 +485,24 @@ _REPLACEMENTS = {
 }
 
 
-# Tabs, line breaks and the Unicode line/paragraph separators become a space;
-# every other control character (NUL, BEL, ESC, C1) is dropped.
-_BLANKS_RE = re.compile("[\t\n\r\u2028\u2029]+")
-_CONTROLS_RE = re.compile("[\x00-\x1f\x7f-\x9f]")
+# Line breaks (incl. the Unicode line/paragraph separators) become a space - or,
+# for table cells and paragraphs (multiline=True), one real line break that
+# pdf_writer.wrap_text honours. Tabs become a space; every other control
+# character (NUL, BEL, ESC, C1) is dropped.
+_LINE_BREAKS_RE = re.compile("(?:\r\n|[\r\n\u2028\u2029])+")
+_TABS_RE = re.compile("\t+")
+_CONTROLS_RE = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 
 
-def _pdf_safe(text: Any) -> str:
-    """Text the built-in PDF fonts can show: emoji dropped, arrows/ticks mapped, rest cp1252 or "?"."""
+def _pdf_safe(text: Any, multiline: bool = False) -> str:
+    """
+    Text the built-in PDF fonts can show: emoji dropped, arrows/ticks mapped, rest cp1252 or "?".
+    Line breaks survive only with `multiline=True` (table cells, paragraphs): a single-line
+    text such as a heading or a legend entry must never contain one.
+    """
     out = str(text if text is not None else "")
-    out = _CONTROLS_RE.sub("", _BLANKS_RE.sub(" ", out))
+    out = _TABS_RE.sub(" ", _LINE_BREAKS_RE.sub("\n" if multiline else " ", out))
+    out = _CONTROLS_RE.sub("", out)
     for old, new in _REPLACEMENTS.items():
         out = out.replace(old, new)
     out = "".join(ch for ch in out if ord(ch) <= 0xFFFF)  # emoji live outside the BMP
@@ -503,6 +514,7 @@ class _Cell:
     text: str
     bold: bool = False
     color: tuple[float, float, float] | None = None
+    chip: int | None = None  # course colour index: a small colour mark before the text
 
 
 @dataclass
@@ -516,6 +528,7 @@ class _Flow:
     """Top-to-bottom page layout with automatic page breaks."""
 
     MARGIN_X = 42.0
+    CHIP_W = 8.0  # room taken by a course colour mark in front of a cell text
     TOP = 50.0
     BOTTOM = pdf.A4_HEIGHT - 56.0
 
@@ -557,7 +570,7 @@ class _Flow:
         after: float = 4,
     ) -> None:
         leading = size * 1.3
-        for line in pdf.wrap_text(_pdf_safe(text), font, size, self.width - indent):
+        for line in pdf.wrap_text(_pdf_safe(text, multiline=True), font, size, self.width - indent):
             self.ensure(leading)
             self.page.text(self.MARGIN_X + indent, self.y + size, line, font, size, color)
             self.y += leading
@@ -586,7 +599,8 @@ class _Flow:
             for cell, width in zip(row, widths):
                 cell_text = cell.text if isinstance(cell, _Cell) else cell
                 font = pdf.FONT_BOLD if isinstance(cell, _Cell) and cell.bold else pdf.FONT_REGULAR
-                out.append(pdf.wrap_text(_pdf_safe(cell_text), font, size, width - 2 * pad))
+                chip_w = self.CHIP_W if isinstance(cell, _Cell) and cell.chip is not None else 0.0
+                out.append(pdf.wrap_text(_pdf_safe(cell_text, multiline=True), font, size, width - 2 * pad - chip_w))
             return out
 
         def draw_header() -> None:
@@ -638,6 +652,7 @@ class _Flow:
                     align,
                     leading,
                     pad,
+                    chip=cell.chip if is_cell else None,
                 )
                 x += width
             self.page.line(self.MARGIN_X, self.y + height, self.MARGIN_X + self.width, self.y + height, HAIRLINE, 0.4)
@@ -663,7 +678,12 @@ class _Flow:
         align: str,
         leading: float,
         pad: float,
+        chip: int | None = None,
     ) -> None:
+        indent = 0.0
+        if chip is not None:
+            self.page.rect(x + pad, y + pad + 1.5, 5, 5, fill=COURSE_COLORS[chip % len(COURSE_COLORS)])
+            indent = self.CHIP_W
         for i, line in enumerate(lines):
             line_w = pdf.text_width(line, font, size)
             if align == "r":
@@ -671,7 +691,7 @@ class _Flow:
             elif align == "c":
                 tx = x + (width - line_w) / 2
             else:
-                tx = x + pad
+                tx = x + pad + indent
             self.page.text(tx, y + pad + size + i * leading, line, font, size, color)
 
     # --- special blocks --------------------------------------------------
@@ -813,7 +833,7 @@ def _grid_entries(summary: PlanSummary) -> list[dict[str, Any]]:
                     "start": p.start.hour * 60 + p.start.minute,
                     "end": max(p.end.hour * 60 + p.end.minute, p.start.hour * 60 + p.start.minute + 15),
                     "code": course.code,
-                    "time": f"{p.start.strftime('%H:%M')}-{p.end.strftime('%H:%M')}",
+                    "time": _time_label(p.start, p.end),
                     "count": p.count,
                     "color": course.color_index,
                     "open": course.group_open and p.count == 0,
@@ -856,7 +876,8 @@ def _iso_week_label(day: date) -> str:
 
 
 def _time_label(start: time, end: time) -> str:
-    return f"{start.strftime('%H:%M')}-{end.strftime('%H:%M')}"
+    """"08:15–10:00" with a proper en dash (the PDF fonts have one; the screen texts keep a plain hyphen)."""
+    return f"{start.strftime('%H:%M')}–{end.strftime('%H:%M')}"
 
 
 def generate_plan_pdf(
@@ -903,7 +924,7 @@ def generate_plan_pdf(
     if summary.is_empty:
         flow.paragraph("Es sind noch keine Module oder Kurse ausgewählt.", 11)
         flow.paragraph(CALENDAR_DISCLAIMER, 8, color=MUTED)
-        return _finish(doc, created)
+        return _finish(doc, created, title)
 
     courses = summary.courses
     flow.kpi_boxes(
@@ -914,6 +935,19 @@ def generate_plan_pdf(
             (str(len(summary.exams)), "Prüfungen"),
             (str(len(summary.conflicts)), "Überschneidungen"),
         ]
+    )
+
+    flow.paragraph(
+        "Inhalt:  1 Module und Kurse  ·  2 Prüfungstermine  ·  3 Typische Woche  ·  4 Überschneidungen  ·  5 Alle Termine",
+        8.5,
+        color=MUTED,
+        after=1,
+    )
+    flow.paragraph(
+        "Die kleine Farbmarke vor einem Kurs ist dieselbe Farbe wie in der typischen Woche (Abschnitt 3).",
+        8.5,
+        color=MUTED,
+        after=8,
     )
 
     # --- attention notes ---------------------------------------------------
@@ -933,21 +967,26 @@ def generate_plan_pdf(
     show_info = any(c.groups or c.group_open or c.code in exam_dates for c in courses)
     if show_info:
         columns = [
-            ("Kurs", 46, "l"),
-            ("Titel", 138, "l"),
+            ("Kurs", 54, "l"),
+            ("Titel", 130, "l"),
             ("Wann (typische Woche)", 126, "l"),
             ("Dozent:in", 105, "l"),
             ("Gruppe / Prüfung", 96, "l"),
         ]
     else:
-        columns = [("Kurs", 46, "l"), ("Titel", 170, "l"), ("Wann (typische Woche)", 150, "l"), ("Dozent:in", 145, "l")]
+        columns = [("Kurs", 54, "l"), ("Titel", 162, "l"), ("Wann (typische Woche)", 150, "l"), ("Dozent:in", 145, "l")]
     for module in summary.modules:
         flow.ensure(70)
         flow.heading(module.label, 2)
         rows = []
         for course in module.courses:
             title_text = course.title + (" (Zusatzmodul)" if course.zusatz else "")
-            row = [_Cell(course.code, bold=True), title_text, _when_text(course), _lecturer_text(course.lecturers) or "–"]
+            row = [
+                _Cell(course.code, bold=True, chip=course.color_index),
+                title_text,
+                _when_text(course),
+                _lecturer_text(course.lecturers) or "–",
+            ]
             if show_info:
                 row.append(_info_text(course, exam_dates.get(course.code, [])) or "–")
             rows.append(row)
@@ -966,14 +1005,14 @@ def generate_plan_pdf(
                 _Cell(exam.datum.strftime("%d.%m.%Y") if exam.datum else "ohne Datum", bold=True),
                 WEEKDAY_SHORT[exam.weekday_index],
                 _time_label(exam.start, exam.end),
-                _Cell(exam.course_code, bold=True),
+                _Cell(exam.course_code, bold=True, chip=exam.course_color),
                 f"{exam.title}{marks}",
             ]
             if has_rooms:
                 row.append(exam.room or "–")
             exam_rows.append(row)
         flow.table(
-            [("Datum", 62, "l"), ("Tag", 28, "l"), ("Zeit", 64, "l"), ("Kurs", 52, "l"), ("Prüfung", 235 if has_rooms else 305, "l")]
+            [("Datum", 62, "l"), ("Tag", 28, "l"), ("Zeit", 64, "l"), ("Kurs", 60, "l"), ("Prüfung", 227 if has_rooms else 297, "l")]
             + ([("Raum", 70, "l")] if has_rooms else []),
             exam_rows,
         )
@@ -1057,7 +1096,7 @@ def generate_plan_pdf(
             date_text,
             WEEKDAY_SHORT[s.weekday_index],
             _time_label(s.start, s.end),
-            _Cell(s.course_code, bold=True),
+            _Cell(s.course_code, bold=True, chip=s.course_color),
             _Cell(title_text, bold=s.is_exam),
         ]
         if has_rooms:
@@ -1065,7 +1104,7 @@ def generate_plan_pdf(
         row.append(_Cell(" · ".join(flags), bold=True, color=CORAL) if flags else "")
         rows.append(row)
     flow.table(
-        [("Datum", 38, "l"), ("Tag", 24, "l"), ("Zeit", 62, "l"), ("Kurs", 48, "l"), ("Titel / Gruppe", 213 if has_rooms else 257, "l")]
+        [("Datum", 38, "l"), ("Tag", 24, "l"), ("Zeit", 62, "l"), ("Kurs", 56, "l"), ("Titel / Gruppe", 205 if has_rooms else 249, "l")]
         + ([("Raum", 44, "l")] if has_rooms else [])
         + [("Hinweis", 82 if has_rooms else 82, "l")],
         rows,
@@ -1073,7 +1112,7 @@ def generate_plan_pdf(
         highlight_color=CORAL,
     )
     flow.paragraph(CALENDAR_DISCLAIMER, 8, font=pdf.FONT_ITALIC, color=MUTED)
-    return _finish(doc, created)
+    return _finish(doc, created, title)
 
 
 def _when_text(course: PlanCourse) -> str:
@@ -1156,10 +1195,14 @@ def _attention_notes(summary: PlanSummary) -> list[str]:
     return notes
 
 
-def _finish(doc: pdf.PdfDocument, created: datetime) -> bytes:
-    """Footer with page numbers on every page, then serialize."""
+def _finish(doc: pdf.PdfDocument, created: datetime, title: str = "") -> bytes:
+    """Colour bar on top of every page, running title from page 2 on, footer with page numbers, then serialize."""
     total = len(doc.pages)
     for number, page in enumerate(doc.pages, start=1):
+        page.rect(0, 0, pdf.A4_WIDTH, 6, fill=BLUE)
+        if number > 1 and title:
+            # A loose printed sheet still says whose plan it is.
+            page.text(_Flow.MARGIN_X, 30, _pdf_safe(title), pdf.FONT_BOLD, 8, NIGHT)
         y = pdf.A4_HEIGHT - 28
         page.line(_Flow.MARGIN_X, y - 10, pdf.A4_WIDTH - _Flow.MARGIN_X, y - 10, HAIRLINE, 0.5)
         page.text(
