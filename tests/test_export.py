@@ -9,7 +9,6 @@ import io
 from datetime import date, datetime
 
 import pandas as pd
-import pytest
 
 from models import ZHAWModule
 from export import (
@@ -132,7 +131,7 @@ def test_summary_plain_module_has_no_marker():
 def test_summary_exam_gets_warning_marker():
     m = make_module(modulname="Theorie", ist_pruefung=True)
     summary = _event_summary(m, has_date=True)
-    assert summary.startswith("⚠️")
+    assert summary.startswith("⚠ Prüfung")
     assert "Theorie" in summary
 
 
@@ -144,16 +143,16 @@ def test_summary_exam_suffix_in_source_name_is_not_duplicated():
     assert not summary.upper().rstrip().endswith("PRUEFUNG")
 
 
-def test_summary_missing_date_gets_question_mark_marker():
+def test_summary_missing_date_gets_warning_marker():
     m = make_module(modulname="Kurs")
     summary = _event_summary(m, has_date=False)
-    assert summary.startswith("❓")
+    assert summary.startswith("⚠ Kein Datum")
 
 
 def test_summary_exam_without_date_shows_both_conditions():
     m = make_module(modulname="Kurs", ist_pruefung=True)
     summary = _event_summary(m, has_date=False)
-    assert "⚠️" in summary
+    assert "⚠" in summary and "Prüfung" in summary
     assert "unbekannt" in summary.lower()
 
 
@@ -301,27 +300,27 @@ def _exam(title="A11-5 Praesentation", kurs="A11-5", d=date(2027, 1, 12), start=
 
 def test_multi_slot_exam_is_marked_open_in_calendar_with_soft_wording():
     ics = _unfold(generate_ics_download([_exam(start="08:15", end="12:00"), _exam(start="13:15", end="17:00")]))
-    assert sum(1 for l in ics.splitlines() if l.startswith("SUMMARY:") and "Slot offen" in l) == 2
+    assert sum(1 for l in ics.splitlines() if l.startswith("SUMMARY:") and "Zeitfenster offen" in l) == 2
     assert "sollte in der Vorlesung" in ics and "myZHAW" in ics
     assert "Vermutlich" in ics  # hedged, no guarantee
 
 
 def test_single_exam_gets_no_slot_note():
     ics = _unfold(generate_ics_download([_exam()]))
-    assert "Slot offen" not in ics and "Zeitslot" not in ics
+    assert "Zeitfenster offen" not in ics and "eigenem Zeitfenster" not in ics
 
 
 def test_undecided_group_note_only_for_listed_courses_and_not_for_exams():
     lesson = make_module(modulname="A11-1 Sucht - Gruppe A", kurs_nr="A11-1", datum=date(2026, 9, 14))
     other = make_module(modulname="B1-1 Anderes", kurs_nr="B1-1", datum=date(2026, 9, 15))
     ics = _unfold(generate_ics_download([lesson, other], undecided_courses=["A11-1"]))
-    assert ics.count("Gruppe noch nicht gewaehlt") == 1
-    assert "koennte zu einer anderen Gruppe" in ics
+    assert ics.count("Gruppe noch nicht gewählt") == 1
+    assert "könnte zu einer anderen Gruppe" in ics
 
 
 def test_calendar_carries_a_no_guarantee_disclaimer():
     ics = _unfold(generate_ics_download([make_module()]))
-    assert "ohne Gewaehr" in ics
+    assert "ohne Gewähr" in ics
 
 
 def test_excel_gets_hinweis_column_only_when_there_is_a_note():
@@ -329,3 +328,141 @@ def test_excel_gets_hinweis_column_only_when_there_is_a_note():
     assert "Hinweis" not in plain.columns
     df = prepare_timetable_for_export([_exam(start="08:15", end="12:00"), _exam(start="13:15", end="17:00")])
     assert df["Hinweis"].str.contains("myZHAW").all()
+
+
+# --- audit round 2 (2026-12): ICS details a calendar client cares about ----------
+
+def test_ics_ends_with_a_final_crlf():
+    assert generate_ics_download([make_module()]).endswith(b"END:VCALENDAR" + bytes([13, 10]))
+
+
+def test_location_line_only_when_a_room_is_known():
+    without = _unfold(generate_ics_download([make_module(raum="N/A")]))
+    assert "LOCATION" not in without
+    with_room = _unfold(generate_ics_download([make_module(raum="TN E0.12")]))
+    assert "LOCATION:TN E0.12" in with_room
+
+
+def test_undated_exam_gets_no_reminders_but_a_dated_one_does():
+    undated = _unfold(generate_ics_download([make_module(modulname="Kurs", pruefung_flag="Prüfung")]))
+    assert "BEGIN:VALARM" not in undated and "PRIORITY" not in undated
+    dated = _unfold(generate_ics_download([make_module(modulname="Kurs", pruefung_flag="Prüfung", datum=date(2027, 6, 1))]))
+    assert dated.count("BEGIN:VALARM") == 2 and "PRIORITY:1" in dated
+
+
+def test_undecided_group_sessions_are_labelled_in_the_title_and_do_not_block_the_calendar():
+    rows = [
+        make_module(modulname=f"KP11-1 Klinik - Gruppe {g}", kurs_nr="KP11-1", datum=date(2027, 5, 21)) for g in "AB"
+    ]
+    ics = _unfold(generate_ics_download(rows, undecided_courses=["KP11-1"]))
+    assert ics.count("(Gruppe offen)") == 2
+    assert ics.count("TRANSP:TRANSPARENT") == 2 and "TRANSP:OPAQUE" not in ics
+    decided = _unfold(generate_ics_download(rows[:1]))
+    assert "Gruppe offen" not in decided and "TRANSP:OPAQUE" in decided
+
+
+def test_uids_depend_on_the_group_not_on_the_input_order():
+    rows = [
+        make_module(modulname=f"KP11-1 Klinik - Gruppe {g}", kurs_nr="KP11-1", datum=date(2027, 5, 21)) for g in "ABC"
+    ]
+
+    def uid_by_group(selection):
+        text = _unfold(generate_ics_download(selection))
+        result = {}
+        for block in text.split("BEGIN:VEVENT")[1:]:
+            uid = next(l for l in block.splitlines() if l.startswith("UID:"))
+            summary = next(l for l in block.splitlines() if l.startswith("SUMMARY:"))
+            result[summary[-1]] = uid
+        return result
+
+    forward = uid_by_group(rows)
+    assert uid_by_group(list(reversed(rows))) == forward  # order does not matter
+    assert uid_by_group(rows[1:2])["B"] == forward["B"]  # deciding on group B keeps B's UID
+    assert len(set(forward.values())) == 3
+
+
+def test_ics_text_uses_real_umlauts():
+    ics = _unfold(generate_ics_download([make_module(modulname="Kurs", pruefung_flag="Prüfung", datum=date(2027, 6, 1))]))
+    for ascii_spelling in ("Pruefung", "Persoenlicher", "Gewaehr", "Ankuendigungen"):
+        assert ascii_spelling not in ics
+    assert "Prüfung" in ics and "Persönlicher" in ics
+
+
+# --- calendar appearance: categories, colours, status (researched 2026-12) --------
+
+
+def _events(ics_bytes):
+    """The VEVENT blocks of an ICS payload as lists of unfolded content lines."""
+    text = _unfold(ics_bytes)
+    return [block.split("END:VEVENT")[0].splitlines() for block in text.split("BEGIN:VEVENT")[1:]]
+
+
+def _prop(event, name):
+    return next((line.split(":", 1)[1] for line in event if line.startswith(name + ":")), None)
+
+
+def test_categories_are_readable_and_name_type_and_course():
+    lesson = make_module(modulname="A1-1 Statistik", kurs_nr="A1-1", datum=date(2027, 3, 1))
+    exam = make_module(modulname="A1-1 Statistik / Prüfung", kurs_nr="A1-1", datum=date(2027, 6, 1), ist_pruefung=True)
+    by_exam = {_prop(e, "CATEGORIES").startswith("ZHAW Prüfung"): e for e in _events(generate_ics_download([lesson, exam]))}
+    assert _prop(by_exam[False], "CATEGORIES") == "ZHAW Unterricht,A1-1"
+    assert _prop(by_exam[True], "CATEGORIES") == "ZHAW Prüfung,A1-1"
+
+
+def test_every_event_has_a_css3_colour_exams_are_red_and_courses_differ():
+    from export import COURSE_COLOR_NAMES, EXAM_COLOR_NAME
+
+    rows = [make_module(modulname=f"K{i} Kurs", kurs_nr=f"K{i}-1", datum=date(2027, 3, 1)) for i in (1, 2, 10)]
+    rows.append(make_module(modulname="K1 Kurs / Prüfung", kurs_nr="K1-1", datum=date(2027, 6, 1), ist_pruefung=True))
+    events = _events(generate_ics_download(rows))
+    assert all(_prop(e, "COLOR") in COURSE_COLOR_NAMES + (EXAM_COLOR_NAME,) for e in events)
+    exam_colours = {_prop(e, "COLOR") for e in events if _prop(e, "CATEGORIES").startswith("ZHAW Prüfung")}
+    assert exam_colours == {EXAM_COLOR_NAME}
+    lesson_colours = [_prop(e, "COLOR") for e in events if _prop(e, "CATEGORIES").startswith("ZHAW Unterricht")]
+    assert len(set(lesson_colours)) == 3 and EXAM_COLOR_NAME not in lesson_colours
+
+
+def test_course_colours_follow_the_natural_order_of_the_codes_not_the_input_order():
+    from export import course_color_names
+
+    rows = [make_module(modulname="Kurs", kurs_nr=code) for code in ("A11-10", "A11-2", "A11-1")]
+    expected = course_color_names(rows)
+    assert course_color_names(list(reversed(rows))) == expected
+    assert expected["A11-1"] != expected["A11-2"] != expected["A11-10"]
+    # natural order: A11-1 < A11-2 < A11-10 gets the first three palette colours in that order
+    from export import COURSE_COLOR_NAMES
+
+    assert [expected[c] for c in ("A11-1", "A11-2", "A11-10")] == list(COURSE_COLOR_NAMES[:3])
+
+
+def test_unsure_events_are_tentative_and_certain_ones_confirmed():
+    sure = make_module(modulname="Sicher", kurs_nr="S1-1", datum=date(2027, 3, 1))
+    undated = make_module(modulname="Ohne Datum", kurs_nr="U1-1")
+    open_group = make_module(modulname="G1-1 Kurs - Gruppe A", kurs_nr="G1-1", datum=date(2027, 3, 2))
+    events = _events(generate_ics_download([sure, undated, open_group], undecided_courses=["G1-1"]))
+    status = {_prop(e, "SUMMARY"): _prop(e, "STATUS") for e in events}
+    assert status["Sicher"] == "CONFIRMED"
+    assert status["⚠ Kein Datum: Ohne Datum"] == "TENTATIVE"
+    assert status["G1-1 Kurs - Gruppe A (Gruppe offen)"] == "TENTATIVE"
+
+
+def test_exam_with_several_slots_is_tentative():
+    slots = [
+        make_module(modulname="E1 Kurs / Prüfung", kurs_nr="E1-1", datum=date(2027, 6, d), ist_pruefung=True)
+        for d in (21, 22)
+    ]
+    assert {_prop(e, "STATUS") for e in _events(generate_ics_download(slots))} == {"TENTATIVE"}
+
+
+def test_calendar_carries_name_and_colour_hints_for_the_apps_that_read_them():
+    text = _unfold(generate_ics_download([make_module(datum=date(2027, 3, 1))], calendar_name="Mein Plan"))
+    header = text.split("BEGIN:VEVENT")[0]
+    for line in ("NAME:Mein Plan", "X-WR-CALNAME:Mein Plan", "X-APPLE-CALENDAR-COLOR:#0064A6", "X-WR-CALCOLOR:#0064A6"):
+        assert line in header
+
+
+def test_outlook_reads_only_the_first_reminder_so_the_day_before_comes_first():
+    exam = make_module(modulname="E Prüfung", datum=date(2027, 6, 1), ist_pruefung=True)
+    text = _unfold(generate_ics_download([exam]))
+    triggers = [line for line in text.splitlines() if line.startswith("TRIGGER:")]
+    assert triggers == ["TRIGGER:-P1D", "TRIGGER:-PT2H"]

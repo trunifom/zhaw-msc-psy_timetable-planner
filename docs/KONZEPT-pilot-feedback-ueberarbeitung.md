@@ -457,3 +457,17 @@ Gruppenwahl als **Pills** statt Mehrfachauswahl-Chips (alles auf einen Blick, be
 ### 9.4 Weniger Symbole
 
 Rückmeldung: zu viele bunte Emojis. Jetzt nur noch schlichte Textzeichen (✓ ⚠ ✕) und das 🎓-Kennzeichen für Zusatzmodule; Tabs, Kartenköpfe, Überschriften, Toasts (Material-Icon) und Expander ohne Bild-Emoji.
+
+### 9.5 Grosse Module, Export-Reiter, PDF-Planübersicht (Dezember 2026)
+
+- **Grosse Module (A11):** Wer A11 wählte, hatte automatisch alle 7 Kurse in Vorschau und Konfliktanalyse (die Abwahl steckte im
+  eingeklappten Aufklapp-Menü) - dadurch Dutzende Scheinkonflikte zwischen Kursen, die niemand besucht. Ab 5 Kursen
+  (`BIG_MODULE_MIN_COMPONENTS`) starten die Kurse jetzt **abgewählt**, das Menü ist offen, ein Hinweis erklärt es; erst angehakte
+  Kurse erscheinen in Vorschau/Konflikten/Export. Der Prüfungs-Slot-Hinweis berücksichtigt nur gewählte Kurse.
+- **Export-Reiter:** Der Export hing unterhalb der Tab-Inhalte und wurde nicht gefunden. Jetzt eigener Reiter "Export" (nach
+  "Konfliktanalyse"), mit Rückblick auf Module/Kurse, ICS (Outlook) zuerst, Excel danach. Die Bestätigungs-Checkbox
+  "Planung abgeschlossen" ist entfallen (Export sofort ab der ersten Auswahl).
+- **PDF-Planübersicht:** `src/plan_document.py` (+ eigener Mini-PDF-Writer `src/pdf_writer.py`, da keine PDF-Bibliothek im Projekt ist
+  und keine neue Abhängigkeit hinzukommen sollte). Fertig und getestet, per `SHOW_PLAN_DOCUMENT_EXPORT` seit Dezember 2026 sichtbar (als "Zusammenfassung" im Export-Reiter).
+- **Nebenbefund:** `find_time_conflicts` konnte bei datierten + undatierten Zeilen am selben Wochentag abstürzen (behoben).
+

@@ -5,6 +5,7 @@ docs/i18n-README.md for the authoring conventions these tests enforce.
 """
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from i18n import TEXTS, get_text
 
 LANGUAGES = ["de", "en", "fr"]
 APP_PY_PATH = Path(__file__).resolve().parent.parent / "src" / "app.py"
+SRC_DIR = APP_PY_PATH.parent
 
 
 def test_all_languages_define_the_exact_same_keys():
@@ -83,12 +85,21 @@ def test_column_label_namespace_is_populated(lang):
 # means a missing key is otherwise silent. These two tests read app.py's
 # actual source and make that loud again, at test time.
 
+def _ui_source_files() -> list[Path]:
+    """
+    Every module of src/ that can show text: all of them except i18n.py itself (the
+    dictionary). app.py was split into many modules (2026-12); scanning only app.py would
+    silently stop checking the keys used in the others.
+    """
+    return sorted(p for p in SRC_DIR.glob("*.py") if p.name not in ("i18n.py", "__init__.py"))
+
+
 def _static_i18n_keys_referenced_in_app_py() -> set[str]:
     """
-    Every literal-string key passed to t("...")/c("...") in app.py - the
+    Every literal-string key passed to t("...")/c("...") anywhere in src/ - the
     real, ground-truth set of i18n keys the running app can ask for.
 
-    Parses app.py's actual syntax tree (via `ast`) rather than
+    Parses the actual syntax tree (via `ast`) rather than
     regex-scanning the source text - an earlier version of this function
     used a regex, which does NOT understand Python syntax and happily
     "matched" illustrative example text like `t("upload.\n    dates_
@@ -111,18 +122,19 @@ def _static_i18n_keys_referenced_in_app_py() -> set[str]:
     still be caught - only a single missing variant within an
     otherwise-present namespace could slip through.
     """
-    tree = ast.parse(APP_PY_PATH.read_text(encoding="utf-8"), filename=str(APP_PY_PATH))
     keys: set[str] = set()
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.args):
-            continue
-        first_arg = node.args[0]
-        if not (isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str)):
-            continue  # dynamic key (f-string, variable, ...) - not statically checkable
-        if node.func.id == "t":
-            keys.add(first_arg.value)
-        elif node.func.id == "c":
-            keys.add(f"col.{first_arg.value}")
+    for path in _ui_source_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.args):
+                continue
+            first_arg = node.args[0]
+            if not (isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str)):
+                continue  # dynamic key (f-string, variable, ...) - not statically checkable
+            if node.func.id == "t":
+                keys.add(first_arg.value)
+            elif node.func.id == "c":
+                keys.add(f"col.{first_arg.value}")
     return keys
 
 
@@ -132,7 +144,7 @@ def test_every_static_i18n_key_used_in_app_py_is_defined():
     # c() calls, so finding suspiciously few would mean the regex broke
     # (e.g. after a refactor that changes how t()/c() are invoked) rather
     # than that app.py genuinely stopped using translations.
-    assert len(referenced_keys) > 100
+    assert len(referenced_keys) > 300  # a scan that misses modules would find far fewer
 
     missing = sorted(
         (lang, key)
@@ -186,3 +198,47 @@ def test_help_popover_texts_are_short_and_structured(lang, key):
     text = TEXTS[lang][key]
     assert len(text.split()) <= 90, f"{lang}/{key} is a wall of text"
     assert "\n\n" in text, f"{lang}/{key} has no paragraph/list structure"
+
+
+# ---------------------------------------------------------------- hygiene (2026-12 audit)
+
+I18N_PY_PATH = APP_PY_PATH.parent / "i18n.py"
+# Keys that are assembled at run time (f"weekday.{day}") and so never appear as a literal.
+DYNAMIC_PREFIXES = ("col.", "weekday.", "attendance.status.")
+
+
+def _language_blocks() -> list[ast.Dict]:
+    tree = ast.parse(I18N_PY_PATH.read_text(encoding="utf-8"))
+    blocks = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Dict) and sum(isinstance(k, ast.Constant) for k in node.keys) > 20
+    ]
+    return sorted(blocks, key=lambda node: node.lineno)
+
+
+def test_no_key_is_defined_twice_in_a_language_block():
+    # In a dict literal the last duplicate silently wins, so a stale copy of a
+    # key (or a pasted block) can override the intended text without any error.
+    blocks = _language_blocks()
+    assert len(blocks) == len(LANGUAGES)
+    for lang, block in zip(LANGUAGES, blocks):
+        seen: dict[str, int] = {}
+        for key in block.keys:
+            assert key.value not in seen, f"{lang}: {key.value!r} defined at lines {seen[key.value]} and {key.lineno}"
+            seen[key.value] = key.lineno
+
+
+def test_every_defined_key_is_used_somewhere():
+    # Dead texts cost translation effort in three languages and hide which
+    # wording is actually on screen. A key counts as used when its full name
+    # appears as a quoted string in any source or test file.
+    quoted = re.compile(r"""['"]([A-Za-z_]+(?:\.[A-Za-z0-9_]+)+)['"]""")
+    used: set[str] = set()
+    root = APP_PY_PATH.parent.parent
+    for folder in ("src", "tests", "scripts"):
+        for path in (root / folder).glob("*.py"):
+            if path != I18N_PY_PATH:
+                used.update(quoted.findall(path.read_text(encoding="utf-8", errors="ignore")))
+    unused = sorted(k for k in TEXTS["de"] if k not in used and not k.startswith(DYNAMIC_PREFIXES))
+    assert not unused, f"unused i18n keys (delete them from all languages): {unused}"

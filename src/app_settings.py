@@ -1,7 +1,7 @@
 """
 Central, single-file feature-flag/settings module for the ZHAW timetable
-planner (src/app.py imports this as `import app_settings as settings` -
-every `settings.FOO` reference elsewhere in app.py stays unchanged either
+planner (src/app.py and the ui modules import this as `import app_settings as
+settings` - every `settings.FOO` reference stays unchanged either
 way; flat-import style, same convention as models.py/data_loader.py/
 scheduler.py/export.py/i18n.py).
 
@@ -56,7 +56,7 @@ SHOW_FEEDBACK_WIDGET: bool = False
 FEEDBACK_EMAIL: str = "trug@zhaw.ch"
 """
 Recipient for the floating feedback widget (mailto: link + QR code, see
-app.py's _render_feedback_widget()) - the only address feedback/bug reports
+ui_components._render_feedback_widget()) - the only address feedback/bug reports
 get sent to, no mail server involved. Not tied to the pilot-testing
 A/B-toggle purpose of the rest of this file (there is only ever one correct
 value), but kept here anyway so every piece of "which single constant do I
@@ -180,17 +180,28 @@ ExportPlacement = Literal["main", "sidebar"]
 
 EXPORT_SECTION_PLACEMENT: ExportPlacement = "main"
 """
-Where the Export section (Excel/ICS download buttons, gated behind the
-"Planung abgeschlossen" checkbox - that gating logic is unchanged either
-way) is shown:
-- "main" (default): as its own, clearly visible "4 Exportieren" card in
-  the main area, right after the result tabs - the actual payoff moment of
-  the whole upload-to-export flow, the same way Calendly treats "add to
-  calendar" as the payoff of its scheduling flow (docs/UX-OPTIMIERUNGEN-
-  README.md, Hauptpunkt 6).
+Where the Export section (recap of the selection + calendar/Excel
+downloads; there is no confirmation checkbox in front of them any more) is
+shown:
+- "main" (default): as its own "Export" tab in the tab strip, right after
+  "Konfliktanalyse" - the payoff of the whole upload-to-export flow has to
+  be visible in the tab strip, not hidden below the tab content (the former
+  card below the tabs was overlooked).
 - "sidebar": the app's original placement, tucked below the upload cards
   in the sidebar - functionally identical, but easy to overlook given it's
   the actual goal of the whole tool.
+"""
+
+SHOW_PLAN_DOCUMENT_EXPORT: bool = True
+"""
+Whether the Export tab offers the PDF summary ("Zusammenfassung": chosen
+modules and courses, exam dates, typical week, clashes, all dates by
+calendar week; see src/plan_document.py) as a third download next to the
+calendar file and the Excel sheet.
+
+Default `True` (switched on 2026-12). `False` hides the section again - a
+kill switch should the PDF ever cause trouble in production; nothing else
+has to change. A failing PDF build never affects the other downloads.
 """
 
 # ==========================================
@@ -207,4 +218,33 @@ new session starts in (e.g. "always start collapsed so returning students
 aren't shown the same onboarding text every single visit" - set to
 `False` for that). See also SHOW_EXTENDED_QUICKSTART above, which
 controls how much text is INSIDE the card once it's open.
+"""
+
+# ==========================================
+# Upload limits
+# ==========================================
+
+MAX_UPLOAD_MB: int = 10
+"""
+Largest accepted course-list file in megabytes (CSV or XLSX). Real ZHAW
+exports are well below 1 MB, so 10 MB leaves ample room while refusing
+anything absurd. Enforced twice: by Streamlit itself via `maxUploadSize` in
+.streamlit/config.toml (the uploader then also shows "Limit 10MB per file")
+and by data_loader.validate_upload() inside the app, which still holds when
+the config file is not picked up. Keep the two numbers equal - a test
+(tests/test_upload_guard.py) fails when they drift apart.
+"""
+
+MAX_CONFLICT_PAIRS: int = 20000
+"""
+Safety valve for the conflict search over the WHOLE uploaded list: it stops
+after this many overlapping pairs (a real list has a few hundred), so a
+degenerate file cannot fill the server's memory with millions of pairs.
+"""
+
+MAX_UPLOAD_ROWS: int = 5000
+"""
+Most data rows a course list may have. A real ZHAW list has a few hundred;
+the limit exists because a tiny file can still hold tens of thousands of
+rows and conflict detection is quadratic in the row count.
 """

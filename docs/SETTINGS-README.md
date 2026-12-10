@@ -52,7 +52,11 @@ Funktionen später ohne Codeänderung wieder aktiviert werden können.
 | `DEFAULT_THEME` | `"light" \| "dark" \| "auto"` | `"auto"` | Start-Theme für neue Besucher:innen, auch bei ausgeblendetem Umschalter. |
 | `CHART_TITLE_STYLE` | `"label" \| "headline"` | `"headline"` | Dashboard-Chart-Überschriften als neutrales Label oder als datengetriebene Aussage. |
 | `SHOW_STEP_PROGRESS_INDICATOR` | `bool` | `True` | Zeigt den benannten Schritt-Fortschritt ("1 Datei hochladen → …") unter der Schnellstart-Karte. |
-| `EXPORT_SECTION_PLACEMENT` | `"main" \| "sidebar"` | `"main"` | Export-Bereich als eigene Karte im Hauptbereich oder wie bisher in der Sidebar. |
+| `EXPORT_SECTION_PLACEMENT` | `"main" \| "sidebar"` | `"main"` | Export als eigener Reiter "Export" oder wie bisher in der Sidebar. |
+| `MAX_UPLOAD_ROWS` | `int` | `5000` | Höchstzahl Datenzeilen einer Kursliste (echte Listen: einige hundert). Schützt vor kleinen Dateien mit sehr vielen Zeilen. |
+| `MAX_CONFLICT_PAIRS` | `int` | `20000` | Sicherheitsventil der Konfliktsuche über die ganze hochgeladene Liste: stoppt nach so vielen Paaren. |
+| `MAX_UPLOAD_MB` | `int` | `10` | Grösste erlaubte Datei beim Upload (MB). Muss mit `maxUploadSize` in `.streamlit/config.toml` übereinstimmen (Test). |
+| `SHOW_PLAN_DOCUMENT_EXPORT` | `bool` | `True` | Zeigt im Export-Reiter den Abschnitt "Zusammenfassung zum Lesen und Ausdrucken (PDF)". `False` blendet ihn wieder aus. |
 
 *(Diese Tabelle wächst mit jedem weiteren Flag - siehe die einzelnen
 Abschnitte unten für Details. Neue Einträge werden in dem Commit ergänzt,
@@ -226,18 +230,17 @@ Function-Empfehlung "Headline + Untertitel" für Diagramme (siehe
 **Wortlaut einfach anpassbar:** Die genaue Formulierung jeder Headline
 liegt NICHT in diesem Flag, sondern als normaler, übersetzbarer Text in
 `src/i18n.py` unter den Keys `dashboard.chart.*_headline` (je einer pro
-Sprache, z.B. `dashboard.chart.weekday_headline`,
-`dashboard.chart.overlap_headline`, `dashboard.chart.semester_headline`,
-`dashboard.chart.daily_load_headline`). Nur der WORTLAUT dort muss
+Sprache: `dashboard.chart.weekday_headline` und
+`dashboard.chart.semester_headline`). Nur der WORTLAUT dort muss
 angepasst werden, um den Text zu ändern - dieses Flag schaltet nur
 zwischen Label- und Headline-Stil um.
 
 **Code-Stelle:** `app._chart_section_title()` (die generische
-Umschalt-Logik) plus vier kleine, reine Helper-Funktionen, die je eine
+Umschalt-Logik) plus zwei kleine, reine Helper-Funktionen, die je eine
 Headline aus den aktuellen Daten berechnen:
-`_weekday_distribution_headline()`, `_overlap_headline()`,
-`_semester_timeline_headline()`, `_daily_load_headline()`. Aufgerufen aus
-`render_dashboard()` an den vier `st.markdown(...)`-Überschriften-Stellen.
+`_weekday_distribution_headline()` und `_semester_timeline_headline()`.
+Aufgerufen aus `render_dashboard()` an den beiden
+`st.markdown(...)`-Überschriften-Stellen.
 
 **Tests:** `tests/test_app_helpers.py` - `test_chart_section_title_*` (die
 Umschalt-Logik selbst) sowie je 2 Tests pro Headline-Helper (korrekte
@@ -256,7 +259,7 @@ korrekt die berechnete Aussage (z.B. "📌 Dienstag ist dein dichtester Tag
 Fortschrittsindikator für den gesamten Ablauf erscheint: "✓ 1 Datei
 hochladen → ▶ 2 Module wählen → 3 Plan prüfen → 4 Exportieren". Jeder
 Schritt wird anhand des bestehenden Session-Zustands (Datei hochgeladen?
-Module ausgewählt? Planung abgeschlossen?) als erledigt (✓, grün),
+Module ausgewählt?) als erledigt (✓, grün),
 aktuell (▶, blau) oder noch offen (grau, kein Icon) markiert.
 
 **Wichtig:** Rein ein Orientierungshinweis — es wird dadurch **nichts** an
@@ -298,27 +301,37 @@ sich jedes Mal sofort korrekt, kein Rerun-Lag.
 
 ## `EXPORT_SECTION_PLACEMENT`
 
-**Was:** Wo der Export-Bereich (Excel-/ICS-Download, weiterhin hinter der
-"Planung abgeschlossen"-Checkbox gesperrt — diese Gating-Logik ist
-unverändert) erscheint:
+**Was:** Wo der Export-Bereich (Übersicht der gewählten Module/Kurse, ICS-
+und Excel-Download) erscheint. Der Export ist **nicht** mehr hinter einer
+"Planung abgeschlossen"-Checkbox gesperrt: sobald etwas ausgewählt ist,
+kann es exportiert werden.
 
-- `"main"` (Default): als eigene, gut sichtbare "4 Exportieren"-Karte im
-  Hauptbereich, direkt nach den Ergebnis-Tabs — der eigentliche
-  Abschluss-Moment des gesamten Ablaufs, analog zu Calendlys "Add to
-  calendar" als Payoff-Moment (`docs/UX-OPTIMIERUNGEN-README.md`,
-  Hauptpunkt 6).
+- `"main"` (Default): als eigener Reiter **"Export"** in der Tab-Leiste,
+  direkt nach "Konfliktanalyse". (Die frühere Karte unterhalb der Tab-
+  Inhalte wurde übersehen und ist entfallen.)
 - `"sidebar"`: die ursprüngliche Platzierung unterhalb der Upload-Karten
-  in der Sidebar — funktional identisch, aber leicht zu übersehen, obwohl
-  der Export das eigentliche Ziel des gesamten Tools ist.
+  in der Sidebar (zeigt die Auswahl erst ab dem zweiten Rerun, weil die
+  Sidebar vor der Geführten Planung gerendert wird).
 
-**Code-Stelle:** `app.render_sidebar()` rendert den Export-Bereich nur noch,
-wenn `settings.EXPORT_SECTION_PLACEMENT == "sidebar"`; `app.main()` rendert
-ihn bei `"main"` stattdessen als eigene `card("export-section")` nach dem
-letzten Tab. `render_export_section()` selbst ist in beiden Fällen
-unverändert dieselbe Funktion — nur die Aufrufstelle unterscheidet sich.
+**Code-Stelle:** `app._main_tab_specs()` fügt den Reiter `"export"` nur bei
+`"main"` hinzu; `app.main()` rendert darin `render_export_section()`.
+`render_sidebar()` rendert den Bereich nur bei `"sidebar"`.
 
-**Live verifiziert:** Playwright-Test für beide Werte — bei `"main"`
-erscheint die Export-Karte korrekt im Hauptbereich (Checkbox + beide
-Download-Buttons funktionieren, Sperrzustand vor dem Abhaken korrekt
-sichtbar), bei `"sidebar"` erscheint sie wie zuvor in der Sidebar. In
-beiden Fällen genau 1 Checkbox auf der Seite (keine Dopplung).
+## `SHOW_PLAN_DOCUMENT_EXPORT`
+
+**Was:** Ob der Export-Reiter die **Zusammenfassung als PDF** anbietet
+(gewählte Module und Kurse mit Gruppen/Dozierenden, Prüfungstermine,
+typische Woche als Raster, Überschneidungen, alle Termine nach Kalenderwoche).
+
+**Default `True`** (seit Dezember 2026 sichtbar). Das Dokument ist getestet
+(`src/plan_document.py`, `src/pdf_writer.py`, `tests/test_plan_document.py`,
+`tests/test_pdf_writer.py`, `tests/test_export_consistency.py`,
+`tests/test_export_tab_ux.py`). `False` ist ein Notschalter: der Abschnitt
+verschwindet, sonst ist nichts zu ändern. Ein fehlgeschlagener PDF-Bau
+betrifft nie die anderen Downloads (eigene Fehlermeldung nur für das PDF).
+
+## `MAX_UPLOAD_MB`
+
+**Was:** Maximale Dateigrösse einer hochgeladenen Kursliste in Megabyte (Default `10`; Streamlit selbst würde 200 MB zulassen). Echte ZHAW-Listen sind deutlich kleiner als 1 MB.
+
+**Zweifach durchgesetzt:** (1) von Streamlit über `[server] maxUploadSize` in `.streamlit/config.toml` - das Upload-Feld zeigt dann "Limit 10MB per file"; (2) von der App selbst in `data_loader.validate_upload()`, weil die Config-Datei nur beim Start aus dem Repo-Stammordner gelesen wird. `tests/test_upload_guard.py` prüft, dass beide Werte gleich sind. Beim Ändern immer beide anpassen.

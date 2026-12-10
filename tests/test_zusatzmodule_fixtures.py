@@ -13,7 +13,7 @@ fixtures are full-scale fictionalizations of the actual HS26 Bachelor
 verified against, not hand-picked excerpts - so a regression that only
 shows up with real-world row counts, real Modulart diversity, or the
 real "undistinguished parallel offerings" frequency (see
-app._has_undistinguished_parallel_offerings) has a fixture that can
+guided_planning._has_undistinguished_parallel_offerings) has a fixture that can
 actually catch it.
 
 None of this file's fixtures contain any real person's name or real ZHAW
@@ -155,7 +155,7 @@ def test_bsc_vollstaendig_contains_undistinguished_parallel_offerings(bsc_module
     # only the lecturer differs (see docs/planung/KONZEPT-passerelle-
     # zusatzmodule.md section 8, risk 1 - confirmed in ~47% of the real
     # catalog's same-slot multi-lecturer cases). This is what
-    # app._has_undistinguished_parallel_offerings() (not covered by this
+    # guided_planning._has_undistinguished_parallel_offerings() (not covered by this
     # file - see docs/TESTING-README.md "What isn't covered") detects.
     by_slot: dict[tuple, list] = {}
     for m in bsc_modules:
@@ -260,7 +260,7 @@ def test_merged_full_scale_catalogs_produce_no_crash_and_plausible_conflict_coun
     # Passerelle student uploads both real catalogs", short of driving
     # the browser (see docs/TESTING-README.md "What isn't covered" for
     # why app.py itself has no automated coverage): merge both full-scale
-    # fixtures exactly like app._recompute_combined_modules() does, and
+    # fixtures exactly like upload_section._recompute_combined_modules() does, and
     # run the real conflict detector over the result. Not asserting an
     # exact conflict count (the two real catalogs' overlap is incidental,
     # not an engineered scenario - see the dedicated Konflikt-Szenario

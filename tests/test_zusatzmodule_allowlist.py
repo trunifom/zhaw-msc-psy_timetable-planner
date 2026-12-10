@@ -14,7 +14,6 @@ monkeypatch of the enabled flag, rather than relying on any real data.
 import json
 
 import pandas as pd
-import pytest
 
 import data_loader
 from data_loader import (

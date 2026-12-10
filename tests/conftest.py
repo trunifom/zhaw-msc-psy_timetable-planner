@@ -2,6 +2,8 @@ import logging
 import sys
 from pathlib import Path
 
+import pytest
+
 SRC_PATH = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_PATH) not in sys.path:
     sys.path.insert(0, str(SRC_PATH))
@@ -15,3 +17,20 @@ if str(SRC_PATH) not in sys.path:
 # purely to keep `pytest -q` output readable; does not affect what the
 # tests check.
 logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").setLevel(logging.ERROR)
+
+
+# Some AppTest scripts flip module-level switches in app_settings (e.g.
+# SHOW_PLAN_DOCUMENT_EXPORT, EXPORT_SECTION_PLACEMENT) to test the other
+# configuration. The settings module is shared by the whole test session, so
+# every test starts from - and leaves behind - the shipped values.
+_SETTINGS_SWITCHES = ("SHOW_PLAN_DOCUMENT_EXPORT", "EXPORT_SECTION_PLACEMENT")
+
+
+@pytest.fixture(autouse=True)
+def _restore_settings_switches():
+    import app_settings
+
+    saved = {name: getattr(app_settings, name) for name in _SETTINGS_SWITCHES}
+    yield
+    for name, value in saved.items():
+        setattr(app_settings, name, value)

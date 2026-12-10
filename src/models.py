@@ -31,6 +31,16 @@ from datetime import time, datetime, date
 from enum import Enum
 from pydantic import BaseModel, Field, field_validator, model_validator, ConfigDict
 
+# Titles that mention "Prüfung" without being an exam the student sits:
+# "Prüfungseinsicht" (looking at an already marked exam), "Fragestunde
+# Prüfungen und Noten" (Q&A), preparation and debriefing sessions. Found in
+# the real HS26/FS27 lists; without this they got the exam marker, exam
+# reminders and a place in the exam counts. Compounds such as
+# "Zwischenprüfung" stay exams on purpose: overlooking a real exam costs the
+# student more than one extra marker.
+_NOT_AN_EXAM_TITLE_RE = re.compile(r"einsicht|fragestunde|vorbereitung|besprechung", re.IGNORECASE)
+
+
 # ==========================================
 # 1. ENUMERATIONS (Standardizing UI Inputs)
 # ==========================================
@@ -222,7 +232,7 @@ class ZHAWModule(BaseModel):
                 try:
                     return datetime.strptime(v_clean, '%H:%M:%S').time()
                 except ValueError:
-                    raise ValueError(f"Invalid time format: '{v}'. Expected HH:MM.")
+                    raise ValueError(f"Invalid time format: '{v}'. Expected HH:MM.") from None
         
         raise ValueError("Time must be a string or datetime.time object.")
 
@@ -366,7 +376,8 @@ class ZHAWModule(BaseModel):
         # export.py) still work even for those looser source formats.
         title = (self.modulname or "").lower()
         flag = (self.pruefung_flag or "").lower()
-        if ("pruefung" in title or "prüfung" in title or "pruefung" in flag or "prüfung" in flag):
+        mentions_exam = "pruefung" in title or "prüfung" in title
+        if (mentions_exam and not _NOT_AN_EXAM_TITLE_RE.search(title)) or "pruefung" in flag or "prüfung" in flag:
             self.ist_pruefung = True
         # A title that ENDS in "/ Nachweis" is an assessment event; "(ohne
         # Nachweis)" or "(Präsentation Nachweise)" (colloquia/presentations

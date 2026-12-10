@@ -9,3 +9,9 @@
 [theme]
 base = "light"
 primaryColor = "#0064A6"
+
+# Upload limit in MB (Streamlit's default is 200). Must equal
+# MAX_UPLOAD_MB in src/app_settings.py - tests/test_deployment_config.py
+# checks that. The app additionally enforces the limit itself.
+[server]
+maxUploadSize = 10

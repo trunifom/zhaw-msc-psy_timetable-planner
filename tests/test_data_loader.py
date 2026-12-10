@@ -95,7 +95,7 @@ def test_ics_export_includes_every_module(fixture_modules):
 def test_ics_export_marks_exams_with_reminder(fixture_modules):
     ics_text = generate_ics_download(fixture_modules, calendar_name="Test").decode("utf-8")
     exam_count = sum(1 for m in fixture_modules if m.ist_pruefung)
-    assert ics_text.count("CATEGORIES:PRUEFUNG") == exam_count
+    assert ics_text.count("CATEGORIES:ZHAW Prüfung,") == exam_count
     # Exams get two reminders (1 day + 2 hours before); regular sessions get none.
     assert ics_text.count("BEGIN:VALARM") == exam_count * 2
 
@@ -108,7 +108,7 @@ def test_ics_export_never_exceeds_line_length(fixture_modules):
 
 def test_ics_categories_tag_course_code_for_color_coding(fixture_modules):
     ics_text = generate_ics_download(fixture_modules, calendar_name="Test").decode("utf-8")
-    assert "CATEGORIES:LEHRVERANSTALTUNG,ZF6-1" in ics_text
+    assert "CATEGORIES:ZHAW Unterricht,ZF6-1" in ics_text
 
 
 def test_ics_uid_is_stable_across_repeated_exports(fixture_modules):
@@ -126,7 +126,7 @@ def test_ics_exam_title_has_no_duplicate_pruefung_suffix(fixture_modules):
     # Source names often already end in "/ PRUEFUNG" (ZHAW export
     # convention); the title marker shouldn't repeat that.
     ics_text = generate_ics_download(fixture_modules, calendar_name="Test").decode("utf-8")
-    summary_lines = [l for l in ics_text.split("\r\n") if l.startswith("SUMMARY:") and "Pruefung" in l]
+    summary_lines = [l for l in ics_text.split("\r\n") if l.startswith("SUMMARY:") and "Prüfung" in l]
     assert summary_lines
     assert all(not l.rstrip().upper().endswith("PRUEFUNG") for l in summary_lines)
 
@@ -189,8 +189,16 @@ def test_mixed_date_formats_in_the_same_file_both_parse(edge_case_modules):
 
 
 def test_english_weekday_alias_is_recognized(edge_case_modules):
+    # The fixture row says "tue" but its date (2026-09-17) is a Thursday: the
+    # alias is understood, and then the date wins (see _align_weekday_with_date).
     beta = next(m for m in edge_case_modules if m.modulname == "Testkurs Beta")
-    assert beta.wochentag.value == "dienstag"  # "tue" -> Tuesday -> dienstag
+    assert beta.datum.weekday() == 3
+    assert beta.wochentag.value == "donnerstag"
+    # The alias itself is checked without a date to contradict it:
+    from models import ZHAWModule
+
+    alias_only = ZHAWModule(modulname="Alias", wochentag="tue", startzeit="08:00", endzeit="09:00", ects=1)
+    assert alias_only.wochentag.value == "dienstag"
 
 
 def test_blank_date_cell_in_a_real_csv_row_is_kept_without_a_date(edge_case_modules):
@@ -238,7 +246,7 @@ def test_empty_dataframe_returns_empty_list_without_raising():
 # slot" patterns found in the real catalog: PF3 (six lecturers, no
 # distinguishing suffix at all in the title) and the newly added ANW7 (three
 # lecturers, likewise undistinguished) - see
-# app._has_undistinguished_parallel_offerings, which is UI-layer and not
+# guided_planning._has_undistinguished_parallel_offerings, which is UI-layer and not
 # covered here (this project's automated tests don't cover src/app.py, see
 # docs/TESTING-README.md "What isn't covered").
 
@@ -340,6 +348,23 @@ def test_exact_duplicate_rows_are_imported_once_and_reported():
     modules = load_schedule_from_dataframe(_fs27_like_frame([row, list(row), other]), stats=stats)
     assert len(modules) == 2
     assert stats["duplicate_rows"] == 1
+
+
+def test_weekday_that_contradicts_the_date_is_replaced_by_the_date_and_reported():
+    # 2027-04-14 is a Wednesday; the source says "Do" (real case: HS26 colloquium).
+    wrong = ["MSc", None, "Müller", "Do", "2027-04-14", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung", None, "Wahlpflichtmodul"]
+    right = ["MSc", None, "Müller", "Mi", "2027-04-21", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung", None, "Wahlpflichtmodul"]
+    stats: dict = {}
+    modules = load_schedule_from_dataframe(_fs27_like_frame([wrong, right]), stats=stats)
+    assert [m.wochentag.value for m in modules] == ["mittwoch", "mittwoch"]
+    assert stats["weekday_corrected"] == 1
+
+
+def test_consistent_weekdays_are_not_reported_as_corrected():
+    right = ["MSc", None, "Müller", "Mi", "2027-04-21", "13:10", "16:45", "EF11", "EF11-2", "EF11-2 Beratung", None, "Wahlpflichtmodul"]
+    stats: dict = {}
+    load_schedule_from_dataframe(_fs27_like_frame([right]), stats=stats)
+    assert stats["weekday_corrected"] == 0
 
 
 def test_parallel_offering_with_other_lecturer_is_not_a_duplicate():
