@@ -985,4 +985,4 @@ Regeln, die sich dabei bewährt haben:
   Bedingungen in den Modulen und liess die zugehörigen Tests laufen. Überlebende Mutanten zeigten Lücken (z. B. fehlende
   Prüfung der Überlappungs-Prozente und des Dozierenden-Filters); sie wurden mit gezielten Tests geschlossen. Nicht
   geschlossen wurden rein kosmetische Fälle (Spaltenbreiten, `hide_index`, Ränder), die `AppTest` nicht sieht.
-- Die Gesamtsuite (3 837 Tests) läuft gut 10 Minuten (viele `AppTest`-Szenarien). Einzelne Dateien: `pytest tests/test_charts.py -q`.
+- Die Gesamtsuite (3 847 Tests) läuft je nach Rechner 5 bis 10 Minuten (viele `AppTest`-Szenarien). Einzelne Dateien: `pytest tests/test_charts.py -q`.

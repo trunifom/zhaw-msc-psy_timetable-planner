@@ -20,7 +20,7 @@ Stand: 2026-12-09, Branch `feature/pilot-feedback-ueberarbeitung`. Ergänzt die 
 | Bereich | Wert |
 |---|---|
 | Quellcode `src/` | 33 Dateien, ca. 13 800 Zeilen; `app.py` nach dem Umbau 593 Zeilen (zu Beginn der Runde 6 077; die grösste Datei ist jetzt `i18n.py` mit 1 470 Zeilen) |
-| Tests | 3 837 in 44 Dateien, alle grün (vorher 694 in 20); `ruff --select F` und ein Schichtentest als Test; Laufzeit gut 10 Minuten |
+| Tests | 3 847 in 44 Dateien, alle grün (vorher 694 in 20); `ruff --select F` und ein Schichtentest als Test; Laufzeit je nach Rechner 5 bis 10 Minuten |
 | Laufzeit, grösste echte Liste (1 181 Zeilen), komplette Liste als Auswahl | Laden 0,4 s, Konfliktsuche 0,04 s, ICS 0,2 s, Excel 1,6 s, PDF 1,5 s |
 | Längste Funktionen | `_render_module_selection` 486 Zeilen (Komplexität 80), `render_guided_planning` 390, `render_conflict_analysis` 253, `load_schedule_from_dataframe` 224, `generate_plan_pdf` 215, `build_plan_summary` 205 (Komplexität 81) |
 
@@ -95,7 +95,6 @@ Outlook (neu und klassisch), Google und Apple importieren und die Anleitung gege
 4. **Sprache:** Kalendereinträge, Excel und PDF sind nur deutsch (die Kursliste ist es auch). Die App weist ausserhalb von Deutsch darauf hin.
 5. **13 `zip()` ohne `strict=`** (ruff B905): kein Fehler bekannt, nur Absicherung gegen ungleich lange Listen.
 6. **Barrierefreiheit** nicht untersucht (bewusst nachrangig).
-7. **Wochenplan: Legende überlappt das Raster** bei späten Terminen und vielen Modulen (Abschnitt 7).
 
 ## 7. Umbau von `app.py` (2026-12)
 
@@ -124,9 +123,13 @@ kleine Codeänderungen bemerken (Vergleiche, Grenzwerte, Standardwerte). Übrig 
 **Sichtprüfung nach dem Umbau:** Die App wurde im Browser (Playwright, fiktive MSc-Kursliste) durchgespielt: Upload, alle
 Kurse auswählen, alle fünf Reiter, die drei Downloads (PDF, ICS, Excel). Es gab keine Fehlermeldung und keine Ausnahme im Browser.
 
-**Ehrliche Grenze:** Die Tests prüfen Logik, Rückgabewerte und Streamlit-Elemente per AppTest, nicht das Aussehen. Bei der
-Sichtprüfung fiel ein Darstellungsfehler auf, der **schon vor dem Umbau** bestand (die Einstellung stand unverändert in
-`app.py`): Im Wochenplan überlappt die Legende «Module» das Raster, wenn Termine bis 19:00 gehen und viele Module gewählt sind
-(Ursache nicht abschliessend geklärt; im Test mit fester Breite tritt es nicht auf). Ein grösserer unterer Rand (`margin b`) allein ändert nichts.
-Ein Fix müsste die Legende mit `yref="container"` verankern und die Höhe anpassen; die Tests legen die Höhe fest
-(`tests/test_charts.py`) und müssten mit angepasst werden. Offen, siehe Abschnitt 6.
+**Ehrliche Grenze:** Die Tests prüfen Logik, Rückgabewerte und Streamlit-Elemente per AppTest, nicht das Aussehen.
+
+**Bei der Sichtprüfung gefunden und behoben:** Im Wochenplan überlappte die Legende «Module» das Raster, sobald Termine bis
+19:00 gingen und viele Module gewählt waren (der Fehler bestand schon vor dem Umbau). Ursache: Die Legende hing an der
+Plotfläche (`y=-0.02`), ihre Höhe hängt aber von Eintragszahl und Breite ab. Im Test mit reinem Plotly trat die
+Überlappung nicht auf, in Streamlit schon (vermutlich wegen dessen Plotly-Theme; nicht belegt). Jetzt reserviert `_weekly_legend_strip_height()` einen eigenen Streifen unter dem Raster
+(Schätzung: fünf Einträge pro
+Zeile), und die Legende ist am Container verankert (`yref="container"`). Das Raster behält damit immer dieselbe Höhe.
+Grenze: unter etwa 850 px Breite passen weniger Einträge pro Zeile, dann wird das Ende der Legende abgeschnitten (vorher wurde
+stattdessen das Raster gequetscht).

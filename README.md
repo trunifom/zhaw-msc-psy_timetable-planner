@@ -232,7 +232,7 @@ pytest:
 pytest -q
 ```
 
-3 837 Tests über 44 Dateien (Laufzeit gut 10 Minuten). Sie decken ab: Datenmodell, Scheduler, Export (ICS, Excel, PDF), Upload-Prüfung, Konsistenz der de/en/fr-Übersetzungen, Zusatzmodule (Passerelle) mit realistisch grossen Testdaten, den geführten Planungsablauf per Streamlit-AppTest sowie **jedes Oberflächen-Modul einzeln** (`absence`, `charts`, `conflict_summary`, `filters`, `group_logic`, `guided_planning`, `selection_widgets`, `tab_*`, `ui_*` u. a.). Dazu kommen Architekturtests (`tests/test_module_layers.py`: Schichten, keine Importzyklen, `app.py` unter 700 Zeilen) und ein statischer Check (`ruff --select F`). Für jeden real gefundenen Fehler gibt es einen Regressionstest. Details, was welche Datei abdeckt und was bewusst nicht getestet ist: [docs/TESTING-README.md](docs/TESTING-README.md).
+3 847 Tests über 44 Dateien (Laufzeit je nach Rechner 5 bis 10 Minuten). Sie decken ab: Datenmodell, Scheduler, Export (ICS, Excel, PDF), Upload-Prüfung, Konsistenz der de/en/fr-Übersetzungen, Zusatzmodule (Passerelle) mit realistisch grossen Testdaten, den geführten Planungsablauf per Streamlit-AppTest sowie **jedes Oberflächen-Modul einzeln** (`absence`, `charts`, `conflict_summary`, `filters`, `group_logic`, `guided_planning`, `selection_widgets`, `tab_*`, `ui_*` u. a.). Dazu kommen Architekturtests (`tests/test_module_layers.py`: Schichten, keine Importzyklen, `app.py` unter 700 Zeilen) und ein statischer Check (`ruff --select F`). Für jeden real gefundenen Fehler gibt es einen Regressionstest. Details, was welche Datei abdeckt und was bewusst nicht getestet ist: [docs/TESTING-README.md](docs/TESTING-README.md).
 
 ## Testdaten
 
