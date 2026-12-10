@@ -541,6 +541,23 @@ def _weekly_timeline_slots(modules: List[Any]) -> list[dict]:
     return list(slots.values())
 
 
+# Weekly-grid legend strip: each entry is a fixed-width cell, and the strip is
+# sized for at least this many cells per row (a ~850 px wide chart). Wider
+# charts simply fit more per row and leave a little spare room.
+_WEEKLY_LEGEND_ENTRY_PX = 170
+_WEEKLY_LEGEND_MIN_PER_ROW = 5
+_WEEKLY_LEGEND_ROW_PX = 34
+_WEEKLY_LEGEND_TITLE_PX = 26
+
+
+def _weekly_legend_strip_height(entries: int) -> int:
+    """Pixels reserved below the weekly grid for `entries` legend cells."""
+    if entries <= 0:
+        return 0
+    rows = -(-entries // _WEEKLY_LEGEND_MIN_PER_ROW)  # ceiling division
+    return _WEEKLY_LEGEND_TITLE_PX + rows * _WEEKLY_LEGEND_ROW_PX
+
+
 def _weekly_grid_figure(modules: List[Any], color_sequence: list[str] | None = None):
     """
     The classic timetable grid students know from printed Stundenplaene:
@@ -662,11 +679,29 @@ def _weekly_grid_figure(modules: List[Any], color_sequence: list[str] | None = N
         ticktext=[f"{minute // 60:02d}:00" for minute in hour_ticks],
         range=[last_hour + 15, first_hour - 15],  # reversed: earliest on top
     )
+    # The legend gets its own strip below the grid. Anchoring it to the plot
+    # area (paper y=-0.02) let Plotly squeeze the grid or even draw the legend
+    # over the last hours once there were many entries, so the strip height is
+    # reserved here from the entry count and the legend is pinned to the
+    # container instead (it can then never overlap the grid).
+    legend_entries = sum(1 for trace in fig.data if trace.showlegend)
+    legend_px = _weekly_legend_strip_height(legend_entries)
+    grid_height = max(520, int((last_hour - first_hour) / 60 * 62) + 120)
+    total_height = grid_height + legend_px
     fig.update_layout(
         barmode="overlay",
-        height=max(520, int((last_hour - first_hour) / 60 * 62) + 120),
-        margin=dict(l=10, r=10, t=40, b=10),
-        legend=dict(orientation="h", yanchor="top", y=-0.02, xanchor="left", x=0, entrywidth=170, entrywidthmode="pixels"),
+        height=total_height,
+        margin=dict(l=10, r=10, t=40, b=10 + legend_px),
+        legend=dict(
+            orientation="h",
+            yref="container",
+            y=(legend_px + 4) / total_height,
+            yanchor="top",
+            xanchor="left",
+            x=0,
+            entrywidth=_WEEKLY_LEGEND_ENTRY_PX,
+            entrywidthmode="pixels",
+        ),
         legend_title_text=t("chart.legend_modules"),
     )
     return _apply_chart_theme(fig)

@@ -1223,11 +1223,67 @@ def test_weekly_grid_time_axis_spans_all_days():
     assert fig.layout.yaxis.ticktext[-1] == "20:00"
 
 
+def _legend_cells(fig) -> int:
+    return sum(1 for trace in fig.data if trace.showlegend)
+
+
 def test_weekly_grid_height_has_a_minimum_and_grows_with_the_time_span():
+    # The grid itself keeps its old sizing; the legend strip is added on top.
     short = charts._weekly_grid_figure([mod(on=MONDAY)])
-    assert short.layout.height == 520
+    assert short.layout.height == 520 + charts._weekly_legend_strip_height(_legend_cells(short))
     long_day = charts._weekly_grid_figure([mod(on=MONDAY, startzeit=time(7, 0), endzeit=time(20, 0))])
-    assert long_day.layout.height == int(13 * 62) + 120
+    assert long_day.layout.height == int(13 * 62) + 120 + charts._weekly_legend_strip_height(_legend_cells(long_day))
+
+
+@pytest.mark.parametrize(
+    "entries, expected",
+    [
+        (0, 0),
+        (1, 26 + 34),
+        (5, 26 + 34),  # one full row
+        (6, 26 + 2 * 34),  # the sixth cell opens a second row
+        (10, 26 + 2 * 34),
+        (11, 26 + 3 * 34),
+        (42, 26 + 9 * 34),
+    ],
+)
+def test_weekly_legend_strip_height_grows_by_one_row_per_five_entries(entries, expected):
+    assert charts._weekly_legend_strip_height(entries) == expected
+
+
+def test_weekly_legend_strip_height_never_shrinks_with_more_entries():
+    heights = [charts._weekly_legend_strip_height(n) for n in range(0, 80)]
+    assert heights == sorted(heights)
+
+
+def test_weekly_grid_reserves_room_for_the_legend_below_the_grid():
+    """The legend must never overlap the grid: it is pinned to the container
+    and the bottom margin is reserved from the number of legend entries."""
+    modules = [
+        mod(on=day(i % 5), modulname=f"Kurs {i}", modul_nr=f"K{i}", startzeit=time(8, 0), endzeit=time(9, 0))
+        for i in range(12)
+    ]
+    fig = charts._weekly_grid_figure(modules)
+    strip = charts._weekly_legend_strip_height(_legend_cells(fig))
+    assert strip > 0
+    assert fig.layout.margin.b == 10 + strip
+    assert fig.layout.margin.t == 40
+    assert fig.layout.legend.yref == "container"
+    assert fig.layout.legend.yanchor == "top"
+    # The legend's top edge sits just under the grid, i.e. `strip + 4` pixels above the bottom.
+    assert fig.layout.legend.y == pytest.approx((strip + 4) / fig.layout.height)
+    # The grid area (height - margins) is independent of how many modules are shown.
+    grid_area = fig.layout.height - fig.layout.margin.t - fig.layout.margin.b
+    one = charts._weekly_grid_figure([modules[0]])
+    assert one.layout.height - one.layout.margin.t - one.layout.margin.b == grid_area
+
+
+def test_weekly_grid_legend_cells_match_distinct_courses():
+    a = mod(on=MONDAY, modulname="Alpha", modul_nr="A1")
+    b = mod(on=day(1), modulname="Alpha", modul_nr="A1")
+    c = mod(on=day(2), modulname="Beta", modul_nr="B1")
+    fig = charts._weekly_grid_figure([a, b, c])
+    assert _legend_cells(fig) == 2
 
 
 def test_weekly_grid_layout_flags():
