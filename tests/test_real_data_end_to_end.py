@@ -113,9 +113,31 @@ def selected(at: AppTest) -> list:
     return list(at.session_state["selected_modules"])
 
 
-def select_all_modules(at: AppTest) -> AppTest:
-    at.session_state["selected_module_keys"] = sorted({_module_group_key(m) for m in modules(at)})
+def module_keys(at: AppTest) -> list[str]:
+    return sorted({_module_group_key(m) for m in modules(at)})
+
+
+def select_modules(at: AppTest, keys) -> AppTest:
+    at.session_state["selected_module_keys"] = list(keys)
     return rerun(at)
+
+
+# A student picks a handful of modules, not all 65 of a Bachelor list: with
+# every module of "BSc FS27" ticked one click takes about 40 s in AppTest.
+# Flows that are not about the module table itself therefore run with a
+# realistic plan; the course-choice test below still walks every module,
+# CHUNK modules at a time.
+PLAN_SIZE = 10
+CHUNK = 8
+
+
+def select_plan(at: AppTest) -> AppTest:
+    """A realistic plan: every module of a small list, otherwise PLAN_SIZE modules spread over the list."""
+    keys = module_keys(at)
+    if len(keys) > PLAN_SIZE:
+        step = len(keys) / PLAN_SIZE
+        keys = [keys[int(i * step)] for i in range(PLAN_SIZE)]
+    return select_modules(at, keys)
 
 
 def semester_bounds(mods) -> tuple[date, date]:
@@ -159,44 +181,59 @@ def test_upload_parses_every_row_into_a_dated_session(path):
 # =================================================================== courses
 
 
+def _component_boxes(at: AppTest):
+    return [b for b in at.checkbox if (b.key or "").startswith("include_component_")]
+
+
+def _option_value(option):
+    return option.content if hasattr(option, "content") else option
+
+
 @pytest.mark.parametrize("path", ALL_FILES, ids=_ids)
-def test_selecting_every_module_and_every_course_choice(path):
-    """All modules ticked, then every course switched on and every group choice tried."""
-    at = select_all_modules(start(path))
-    assert_selection_is_part_of_the_file(at)
+def test_every_module_course_and_group_choice(path):
+    """Every module of the list, CHUNK at a time: all courses on, every group option tried, all off again."""
+    at = start(path)
+    keys = module_keys(at)
+    for first in range(0, len(keys), CHUNK):
+        chunk = keys[first:first + CHUNK]
+        select_modules(at, chunk)
+        assert_selection_is_part_of_the_file(at)
+        assert {_module_group_key(m) for m in selected(at)} <= set(chunk)
 
-    # every course of every module switched on (big modules start unticked)
-    for box in [b for b in at.checkbox if (b.key or "").startswith("include_component_")]:
-        if not box.value:
-            box.check()
-    rerun(at)
-    all_on = len(selected(at))
-    assert all_on > 0
-    assert_selection_is_part_of_the_file(at)
+        # every course switched on (big modules start unticked)
+        for box in _component_boxes(at):
+            if not box.value:
+                box.check()
+        rerun(at)
+        all_on = len(selected(at))
+        assert all_on > 0, chunk
+        assert_selection_is_part_of_the_file(at)
 
-    # every group / half-class / Durchführung choice: pick each option alone once
-    group_keys = [g.key for g in at.button_group if (g.key or "").startswith("variant_multi::")]
-    for key in group_keys:
-        options = list(at.button_group(key=key).options)
-        for option in options:
-            at.button_group(key=key).set_value([option.content if hasattr(option, "content") else option])
+        # every group / half-class / Durchfuehrung option: round r picks option r of every choice
+        group_keys = [g.key for g in at.button_group if (g.key or "").startswith("variant_multi::")]
+        rounds = max((len(at.button_group(key=k).options) for k in group_keys), default=0)
+        for r in range(rounds):
+            for key in group_keys:
+                options = list(at.button_group(key=key).options)
+                at.button_group(key=key).set_value([_option_value(options[r % len(options)])])
             rerun(at)
             assert_selection_is_part_of_the_file(at)
-            assert len(selected(at)) <= all_on
-        at.button_group(key=key).set_value([])
+            assert len(selected(at)) <= all_on, (chunk, r)
+        for key in group_keys:
+            at.button_group(key=key).set_value([])
         rerun(at)
 
-    # every course switched off again: nothing of that module stays selected
-    for box in [b for b in at.checkbox if (b.key or "").startswith("include_component_")]:
-        if box.value:
-            box.uncheck()
-    rerun(at)
-    assert selected(at) == []
+        # every course switched off again: nothing of these modules stays selected
+        for box in _component_boxes(at):
+            if box.value:
+                box.uncheck()
+        rerun(at)
+        assert selected(at) == [], chunk
 
 
 @pytest.mark.parametrize("path", ALL_FILES, ids=_ids)
 def test_removing_each_module_again(path):
-    at = select_all_modules(start(path))
+    at = select_plan(start(path))
     keys = list(at.session_state["selected_module_keys"])
     for key in keys[:6]:
         at.button(key=f"remove_module_{key}").click()
@@ -227,7 +264,7 @@ def test_course_and_row_mode_with_real_tables(path, mode_key):
 
 @pytest.mark.parametrize("path", ALL_FILES, ids=_ids)
 def test_exams_can_be_left_out_of_the_selection(path):
-    at = select_all_modules(start(path))
+    at = select_plan(start(path))
     with_exams = selected(at)
     at.checkbox(key="include_exams").set_value(not at.checkbox(key="include_exams").value)
     rerun(at)
@@ -243,7 +280,7 @@ def test_exams_can_be_left_out_of_the_selection(path):
 
 @pytest.mark.parametrize("path", ALL_FILES, ids=_ids)
 def test_every_filter_and_sort_order_keeps_the_selection(path):
-    at = select_all_modules(start(path))
+    at = select_plan(start(path))
     before = {id(m) for m in selected(at)}
 
     for key in ("filter_modul_nr", "filter_kurs_nr", "filter_base_search", "filter_module_types",
@@ -364,7 +401,7 @@ def _absence_plan(mods):
 
 @pytest.mark.parametrize("path", ALL_FILES, ids=_ids)
 def test_absences_with_half_days_period_and_single_dates(path):
-    at = select_all_modules(start(path))
+    at = select_plan(start(path))
     blocked, period, dates = _absence_plan(modules(at))
     set_absences(at, blocked, period, dates)
     check_absences_flag_exactly_the_right_rows(at, blocked, period, dates)
@@ -373,7 +410,7 @@ def test_absences_with_half_days_period_and_single_dates(path):
 @pytest.mark.parametrize("path", REAL or FICTIONAL[:1], ids=_ids)
 def test_each_weekday_and_half_day_alone(path):
     """Every weekday of the file blocked on its own, as whole day, morning and afternoon."""
-    at = select_all_modules(start(path))
+    at = select_plan(start(path))
     at.radio(key="q_blocked_days").set_value(app.t("guided.yes"))
     rerun(at)
     for day in blockable_days(modules(at)):
@@ -389,7 +426,7 @@ def test_each_weekday_and_half_day_alone(path):
 
 @pytest.mark.parametrize("path", REAL or FICTIONAL[:1], ids=_ids)
 def test_absence_period_edges_and_reversed_order(path):
-    at = select_all_modules(start(path))
+    at = select_plan(start(path))
     first, last = semester_bounds(modules(at))
     at.radio(key="q_absence_period").set_value(app.t("guided.yes"))
     rerun(at)
@@ -411,7 +448,7 @@ def test_absence_period_edges_and_reversed_order(path):
 
 @pytest.mark.parametrize("path", ALL_FILES, ids=_ids)
 def test_every_week_day_and_dashboard_view_renders(path):
-    at = select_all_modules(start(path))
+    at = select_plan(start(path))
     blocked, period, dates = _absence_plan(modules(at))
     set_absences(at, blocked, period, dates)
     for option in at.radio(key="dash_semester_view").options:
@@ -435,7 +472,7 @@ def _download(at: AppTest, key: str):
 
 @pytest.mark.parametrize("path", ALL_FILES, ids=_ids)
 def test_export_matches_the_selection(path):
-    at = select_all_modules(start(path))
+    at = select_plan(start(path))
     sel = selected(at)
     assert sel
     for key in ("download_ics", "download_excel", "download_pdf"):
@@ -460,7 +497,7 @@ def test_export_matches_the_selection(path):
 @pytest.mark.parametrize("path", ALL_FILES, ids=_ids)
 @pytest.mark.parametrize("lang", ["en", "fr"])
 def test_whole_plan_in_other_languages(path, lang):
-    at = select_all_modules(start(path))
+    at = select_plan(start(path))
     blocked, period, dates = _absence_plan(modules(at))
     set_absences(at, blocked, period, dates)
     at.session_state["ui_language"] = lang
@@ -482,8 +519,11 @@ def test_msc_list_with_bsc_list_as_additional_modules():
     at = start(REAL_MSC[-1], zusatz=REAL_BSC[-1])
     mods = modules(at)
     assert any(m.ist_zusatzmodul for m in mods) and any(not m.ist_zusatzmodul for m in mods)
-    at = select_all_modules(at)
+    main_keys = sorted({_module_group_key(m) for m in mods if not m.ist_zusatzmodul})
+    extra_keys = sorted({_module_group_key(m) for m in mods if m.ist_zusatzmodul})
+    at = select_modules(at, main_keys[:6] + extra_keys[:: max(1, len(extra_keys) // 4)][:4])
     assert any(m.ist_zusatzmodul for m in selected(at))
+    assert any(not m.ist_zusatzmodul for m in selected(at))
     blocked, period, dates = _absence_plan(mods)
     set_absences(at, blocked, period, dates)
     check_absences_flag_exactly_the_right_rows(at, blocked, period, dates)
@@ -494,14 +534,14 @@ def test_uploading_the_next_semester_after_planning_the_last_one():
     """Absences and selection from HS26 must not break FS27 (dates out of range)."""
     hs = next((p for p in REAL if "HS26" in p.name), REAL[0])
     fs = next((p for p in REAL if "FS27" in p.name and p != hs), REAL[-1])
-    at = select_all_modules(start(hs))
+    at = select_plan(start(hs))
     blocked, period, dates = _absence_plan(modules(at))
     set_absences(at, blocked, period, dates)
     at.session_state["_e2e_files"] = {"main": str(fs)}
     rerun(at)
     assert at.session_state["raw_data_file_id"] == "e2e-" + fs.name
     assert selected(at) == []
-    at = select_all_modules(at)
+    at = select_plan(at)
     first, last = semester_bounds(modules(at))
     s, e = at.session_state["absence_period_start"], at.session_state["absence_period_end"]
     assert s is None or first <= s <= last
