@@ -82,23 +82,21 @@ def test_requirements_and_environment_files_exist():
     assert ENVIRONMENT_YAML_PATH.exists()
 
 
-def test_requirements_txt_pins_numpy_below_2():
+def test_requirements_txt_does_not_cap_numpy_below_2():
     """
-    The specific, concrete regression this file exists to prevent - see
-    the module docstring for the full incident. A from-scratch `pip
-    install -r requirements.txt` (what Streamlit Community Cloud actually
-    runs) must never be able to resolve numpy>=2.0.
+    Reversal of the earlier numpy<2 pin (2026-12-17). Streamlit Community
+    Cloud now builds with Python 3.14, for which numpy 1.x ships no
+    wheels. With "numpy<2.0.0" pip built numpy 1.26 from source, and
+    pyarrow - compiled against numpy 2 - then raised ImportError on the
+    first st.data_editor call (guided planning, blocked half-days). The
+    C-API worry behind the old pin is obsolete: current pandas, pyarrow
+    and Streamlit all support numpy 2, and the local env runs numpy 2.x.
     """
     requirements = _parse_requirements_txt()
-    assert "numpy" in requirements, (
-        "requirements.txt has no numpy entry at all - a fresh install could resolve "
-        "any numpy version, including 2.x, which environment.yaml's own comment warns "
-        "breaks pandas/Streamlit C-API compatibility."
-    )
-    spec = requirements["numpy"]
-    assert "<2" in spec.replace(" ", ""), (
-        f"requirements.txt's numpy constraint is {spec!r}, which doesn't clearly forbid "
-        "numpy 2.x - see environment.yaml's numpy line for the pin this should match."
+    spec = requirements.get("numpy", "").replace(" ", "")
+    assert "<2" not in spec and "<=1" not in spec, (
+        f"requirements.txt caps numpy at {spec!r} - Python 3.14 (Streamlit Cloud) has "
+        "no numpy 1.x wheels, which breaks the pyarrow import on the server."
     )
 
 

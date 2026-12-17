@@ -4,8 +4,9 @@ channels:
   - defaults
 dependencies:
   - python=3.11
-  # Pinne NumPy auf 1.x, um C-API Brüche bei Pandas/Streamlit zu vermeiden
-  - numpy>=1.26.0,<2.0.0 
+  # Kein numpy<2-Deckel: fuer Python 3.14 (Streamlit Cloud) gibt es keine
+  # numpy-1.x-Wheels; der Deckel brach dort den pyarrow-Import.
+  - numpy>=1.26.0
   - pandas>=2.1.0
   - plotly>=5.0.0
   - pydantic>=2.0.0

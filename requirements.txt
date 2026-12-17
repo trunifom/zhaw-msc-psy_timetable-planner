@@ -1,11 +1,12 @@
 streamlit>=1.32.0
 pandas>=2.1.0
-# Pinned to 1.x, matching environment.yaml's conda pin - unpinned here
-# previously (numpy was removed from this file in an early commit), so
-# a plain `pip install -r requirements.txt` - e.g. what Streamlit
-# Community Cloud runs - could resolve numpy 2.x, which breaks pandas/
-# Streamlit's C-API compatibility with the versions pinned below.
-numpy>=1.26.0,<2.0.0
+# No upper bound on purpose: Streamlit Community Cloud builds with
+# Python 3.14, for which numpy 1.x has no wheels. A "<2.0.0" pin made
+# pip build numpy 1.26 from source, and pyarrow (compiled against
+# numpy 2) then failed on import (ImportError in st.data_editor).
+# pandas/pyarrow/Streamlit all support numpy 2; the local env already
+# runs numpy 2.x. See tests/test_deployment_config.py.
+numpy>=1.26.0
 plotly>=5.0.0
 pydantic>=2.0.0
 pyarrow>=15.0.0
