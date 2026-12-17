@@ -61,7 +61,9 @@ def render_raw_data() -> None:
     raw_df.columns = [str(col) for col in raw_df.columns]
     for col in raw_df.columns:
         if raw_df[col].dtype == "object":
-            raw_df[col] = raw_df[col].astype(str)
+            # map(str), not astype(str): pandas 3 keeps missing cells as NaN
+            # in astype(str), so the column would not be all text.
+            raw_df[col] = raw_df[col].map(str)
 
     col1, col2 = st.columns([1.1, 0.9])
     with col1:
