@@ -1,10 +1,15 @@
 # Zeitgesteuerter Besuch der Streamlit-App
 
 Während der Planungsphase besucht ein GitHub-Actions-Runner die öffentliche
-App täglich um **05:23 und 11:27 Uhr in Europe/Zurich**. Der Headless-Browser
+App täglich um **06:13 und 17:43 Uhr in Europe/Zurich**. Der Headless-Browser
 erkennt die dokumentierte Streamlit-Schlafseite, betätigt deren Aufweckknopf
-höchstens einmal und wartet auf die tatsächliche Oberfläche. Die Morgenzeit
-bietet Reserve für beobachtete Aufweckzeiten bis zu 20 Minuten.
+höchstens einmal und wartet auf die tatsächliche Oberfläche. Streamlit legt
+eine App nach etwa 12 Stunden ohne Besuch schlafen; die zwei Zeiten halten
+sie tagsüber und abends wach.
+
+**Stand 2026-12-17:** Bis zu diesem Datum schlugen alle 42 geplanten Läufe
+fehl (siehe „Behobene Fehler“ unten). Lokal gegen die echte App geprüft:
+bereit nach 29 Sekunden.
 
 ## Dateien und Konfiguration
 
@@ -21,7 +26,6 @@ die öffentliche App-Adresse eintragen:
 https://zhaw-msc-psy-timetable-planner.streamlit.app/
 ```
 
-Diese vom Betreiber angegebene Adresse wurde noch nicht im Live-Betrieb geprüft.
 Keine Zugangsdaten oder Tokens in die Adresse aufnehmen. Ein Secret
 ist für eine öffentliche Adresse nicht nötig. Fehlende, ungültige oder
 offensichtliche Platzhalter-Adressen führen zum Fehler vor dem Browserstart.
@@ -46,13 +50,23 @@ die Freigabe und Veröffentlichung bleiben eine separate Entscheidung.
    funktioniert. Den Schlafzustand bei einer späteren Gelegenheit gesondert
    testen, ohne künstliche wiederholte Aufweckversuche zu erzeugen.
 
-Die Prüfung bestätigt in einer frischen Sitzung die sichtbare Registerkarte
-„🧭 Geführte Planung“ und den Hinweis „Bitte zuerst eine Planungsdatei
-hochladen.“ nach dem Start der wesentlichen Oberfläche. Sichtbare Streamlit-
-Ausnahmen verhindern Erfolg. Es werden weder Dateien hochgeladen noch
-Stundenpläne, Exporte oder Formulare verändert. Die Prüfung testet keine
-vollständigen Planungsfunktionen, Exporte oder Datenquellen. Ändern sich die
-deutsche Standardsprache oder diese Texte, muss das Skript angepasst werden.
+Die Prüfung bestätigt in einer frischen Sitzung den sichtbaren Reiter der
+geführten Planung. Sein Name kommt direkt aus den Übersetzungen der App
+(`app.tab.guided` in `src/i18n.py`, de/en/fr), ein umbenannter Reiter bricht
+die Prüfung also nicht mehr. Gesucht wird auf der Seite **und in allen
+eingebetteten Frames**: Auf Streamlit Community Cloud läuft die App in einem
+iframe (`…/~/+/`), die Schlafseite mit dem Aufweckknopf ist die äussere Seite.
+Sichtbare Streamlit-Ausnahmen verhindern Erfolg. Es werden weder Dateien
+hochgeladen noch Stundenpläne, Exporte oder Formulare verändert.
+
+### Behobene Fehler (2026-12-17)
+
+Alle Läufe warteten 25 Minuten vergeblich und meldeten dann einen Fehler:
+
+1. Das Skript suchte den Reiter „🧭 Geführte Planung“. Das Emoji wurde bei der
+   Umstellung auf schlichte Symbole entfernt. Ausserdem suchte es einen Hinweis
+   „Bitte zuerst eine Planungsdatei hochladen.“, den es in der App nicht gibt.
+2. Es suchte nur auf der äusseren Seite, die App liegt aber in einem iframe.
 
 Das Skript begrenzt die Browserprüfung auf 25 Minuten, prüft etwa alle
 12 Sekunden und versucht eine fehlgeschlagene Navigation höchstens einmal
@@ -67,7 +81,7 @@ URLs und Fehlermeldungen des Browsers werden nicht in die Logs übernommen.
 ## Zeiten ändern oder abschalten
 
 Im [Workflow](../.github/workflows/wake-streamlit.yml) stehen unter `schedule`
-die Cron-Ausdrücke `23 5 * * *` und `27 11 * * *` mit
+die Cron-Ausdrücke `13 6 * * *` und `43 17 * * *` mit
 `timezone: "Europe/Zurich"`. GitHub berücksichtigt damit Sommer- und Winterzeit.
 Zum Ändern die gewünschten lokalen Minuten/Stunden in den Ausdrücken anpassen
 und die Zeitzone beibehalten. Nach der Nutzungsphase den gesamten Block
