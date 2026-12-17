@@ -25,25 +25,37 @@ class FakeLocator:
         self.clicks += 1
 
 
-class FakePage:
+class FakeFrame:
     def __init__(self):
         self.button = FakeLocator()
         self.tab = FakeLocator()
-        self.message = FakeLocator()
         self.exception = FakeLocator()
+        self.tab_names = []
+
+    def get_by_role(self, role, **kwargs):
+        if role == "button":
+            return self.button
+        self.tab_names.append(kwargs.get("name"))
+        return self.tab
+
+    def get_by_test_id(self, *_args, **_kwargs):
+        return self.exception
+
+
+class FakePage(FakeFrame):
+    """The outer page; `frames` lists the page itself plus any embedded frame."""
+
+    def __init__(self):
+        super().__init__()
+        self.inner = []
         self.elapsed = 0.0
         self.on_wait = lambda: None
         self.navigation_errors = []
         self.navigations = 0
 
-    def get_by_role(self, role, **_kwargs):
-        return self.button if role == "button" else self.tab
-
-    def get_by_text(self, *_args, **_kwargs):
-        return self.message
-
-    def get_by_test_id(self, *_args, **_kwargs):
-        return self.exception
+    @property
+    def frames(self):
+        return [self, *self.inner]
 
     def wait_for_timeout(self, ms):
         self.elapsed += ms / 1000
@@ -73,7 +85,7 @@ def test_valid_url_preserves_query_without_logging_it():
 
 def test_already_ready_does_not_click(monkeypatch):
     page = FakePage()
-    page.tab.visible = page.message.visible = True
+    page.tab.visible = True
     result = wake.Result()
     monkeypatch.setattr(wake.time, "monotonic", lambda: page.elapsed)
     wake.wait_for_ready(page, 30, result)
@@ -90,7 +102,7 @@ def test_sleep_page_is_clicked_once_then_app_becomes_ready(monkeypatch):
     def become_ready():
         if page.elapsed >= 24:
             page.button.visible = False
-            page.tab.visible = page.message.visible = True
+            page.tab.visible = True
 
     page.on_wait = become_ready
     wake.wait_for_ready(page, 40, result)
@@ -111,15 +123,50 @@ def test_unready_page_times_out_without_repeated_clicks(monkeypatch, sleeping):
 
 def test_streamlit_exception_is_not_success(monkeypatch):
     page = FakePage()
-    page.tab.visible = page.message.visible = page.exception.visible = True
+    page.tab.visible = page.exception.visible = True
     monkeypatch.setattr(wake.time, "monotonic", lambda: page.elapsed)
     with pytest.raises(wake.WakeError, match="Anwendungsfehler"):
         wake.wait_for_ready(page, 30, wake.Result())
 
 
-def test_upload_hint_without_tab_is_not_ready(monkeypatch):
+def test_app_inside_the_cloud_iframe_is_found(monkeypatch):
+    """Streamlit Community Cloud shows the app in an iframe (".../~/+/"), the sleep page outside it."""
     page = FakePage()
-    page.message.visible = True
+    app_frame = FakeFrame()
+    page.inner = [FakeFrame(), app_frame]  # e.g. a status-page frame, then the app
+    app_frame.tab.visible = True
+    result = wake.Result()
+    monkeypatch.setattr(wake.time, "monotonic", lambda: page.elapsed)
+    wake.wait_for_ready(page, 30, result)
+    assert not result.wake_attempted
+
+
+def test_error_inside_the_app_frame_is_not_success(monkeypatch):
+    page = FakePage()
+    app_frame = FakeFrame()
+    page.inner = [app_frame]
+    app_frame.tab.visible = app_frame.exception.visible = True
+    monkeypatch.setattr(wake.time, "monotonic", lambda: page.elapsed)
+    with pytest.raises(wake.WakeError, match="Anwendungsfehler"):
+        wake.wait_for_ready(page, 30, wake.Result())
+
+
+def test_ready_marker_is_the_apps_own_guided_planning_tab(monkeypatch):
+    """2026-12: the tab lost its emoji and every scheduled run waited 25 minutes in vain."""
+    from i18n import get_text
+
+    assert set(wake.READY_TABS) == {get_text(lang, "app.tab.guided") for lang in ("de", "en", "fr")}
+    assert "Geführte Planung" in wake.READY_TABS
+    page = FakePage()
+    page.tab.visible = True
+    monkeypatch.setattr(wake.time, "monotonic", lambda: page.elapsed)
+    wake.wait_for_ready(page, 30, wake.Result())
+    assert set(page.tab_names) <= set(wake.READY_TABS)
+
+
+def test_other_content_without_the_tab_is_not_ready(monkeypatch):
+    page = FakePage()
+    page.inner = [FakeFrame()]
     monkeypatch.setattr(wake.time, "monotonic", lambda: page.elapsed)
     with pytest.raises(wake.WakeError, match="rechtzeitig"):
         wake.wait_for_ready(page, 25, wake.Result())

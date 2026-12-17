@@ -1,11 +1,16 @@
 name: Streamlit-App aufwecken
 
+# Twice a day, spread over the day: Streamlit Community Cloud puts an app to
+# sleep after about 12 hours without visitors, so 06:13 and 17:43 keep it
+# awake through the day and the evening. GitHub may start scheduled runs late
+# (minutes, at busy times longer); "Run workflow" on the Actions page starts
+# one by hand. Off the full hour on purpose (fewer delays).
 on:
   workflow_dispatch:
   schedule:
-    - cron: "23 5 * * *"
+    - cron: "13 6 * * *"
       timezone: "Europe/Zurich"
-    - cron: "27 11 * * *"
+    - cron: "43 17 * * *"
       timezone: "Europe/Zurich"
 
 permissions:

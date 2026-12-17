@@ -16,12 +16,17 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Browser, BrowserContext, Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
+# The ready marker is the app's own "guided planning" tab label, read from the
+# app's translations so a renamed tab cannot silently break this check again
+# (2026-12: the tab lost its emoji and every run waited 25 minutes in vain).
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from i18n import get_text  # noqa: E402
+
 WAKE_TIMEOUT_SECONDS = 25 * 60
 POLL_INTERVAL_SECONDS = 12
 NAVIGATION_TIMEOUT_SECONDS = 30
 WAKE_BUTTON = "Yes, get this app back up!"
-READY_TAB = "🧭 Geführte Planung"
-READY_MESSAGE = "Bitte zuerst eine Planungsdatei hochladen."
+READY_TABS = tuple(sorted({get_text(lang, "app.tab.guided") for lang in ("de", "en", "fr")}))
 DIAGNOSTIC_PATH = Path("wake-diagnostics") / "failure.png"
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -86,18 +91,32 @@ def navigate(page: Page, url: str, deadline: float) -> None:
             page.wait_for_timeout(_remaining_ms(deadline, POLL_INTERVAL_SECONDS))
 
 
+def _frames(page: Page) -> list:
+    """The page and every embedded frame: on Streamlit Community Cloud the app
+    itself runs in an iframe (".../~/+/"), while the sleep page with its wake
+    button is the outer page. Searching only the outer page never found the app."""
+    frames = list(getattr(page, "frames", None) or [])
+    return frames or [page]
+
+
+def _first_visible(frames: list, find) -> object | None:
+    for frame in frames:
+        locator = find(frame)
+        if locator.first.is_visible():
+            return locator.first
+    return None
+
+
 def wait_for_ready(page: Page, deadline: float, result: Result) -> None:
-    wake_button = page.get_by_role("button", name=WAKE_BUTTON, exact=True)
-    ready_tab = page.get_by_role("tab", name=READY_TAB, exact=True)
-    ready_message = page.get_by_text(READY_MESSAGE, exact=True)
-    exceptions = page.get_by_test_id("stException")
-    logger.info("Warte auf die geführte Planung und den Upload-Hinweis.")
+    logger.info("Warte auf den Reiter der geführten Planung.")
     dom_warning_logged = False
     while time.monotonic() < deadline:
         try:
-            if exceptions.first.is_visible():
+            frames = _frames(page)
+            if _first_visible(frames, lambda f: f.get_by_test_id("stException")):
                 raise WakeError("Die Streamlit-Oberfläche zeigt einen Anwendungsfehler.")
-            if wake_button.is_visible():
+            wake_button = _first_visible(frames, lambda f: f.get_by_role("button", name=WAKE_BUTTON, exact=True))
+            if wake_button is not None:
                 if not result.wake_attempted:
                     logger.info("Schlafseite erkannt; Aufweckknopf wird einmal betätigt.")
                     result.wake_attempted = True
@@ -105,9 +124,12 @@ def wait_for_ready(page: Page, deadline: float, result: Result) -> None:
                         wake_button.click(timeout=_remaining_ms(deadline, 10))
                     except PlaywrightError as exc:
                         raise WakeError("Der erkannte Aufweckknopf konnte nicht betätigt werden.") from exc
-            elif ready_tab.is_visible() and ready_message.is_visible():
+            elif any(
+                _first_visible(frames, lambda f, label=label: f.get_by_role("tab", name=label, exact=True))
+                for label in READY_TABS
+            ):
                 logger.info(
-                    "%s App bereit: geführte Planung und Upload-Hinweis sind sichtbar.",
+                    "%s App bereit: der Reiter der geführten Planung ist sichtbar.",
                     "Aufgeweckte" if result.wake_attempted else "Bereits aktive",
                 )
                 return
@@ -190,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         url = validate_url(os.environ.get("STREAMLIT_APP_URL", ""))
         if not args.check_config:
             run_browser(url, result)
-            reason = "Geführte Planung und Upload-Hinweis sichtbar."
+            reason = "Reiter der geführten Planung sichtbar."
         success = True
         logger.info("%s", reason)
     except (ValueError, WakeError) as exc:
