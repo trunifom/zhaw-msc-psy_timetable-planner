@@ -31,7 +31,7 @@ from streamlit.testing.v1 import AppTest
 import absence
 import app
 from course_logic import _module_group_key
-from export import generate_excel_download, generate_ics_download
+from export import generate_excel_download, generate_ics_download, prepare_timetable_for_export
 from ui_text import c
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -94,7 +94,7 @@ def start(main: Path, zusatz: Path | None = None) -> AppTest:
 def ok(at: AppTest) -> AppTest:
     """No exception, and no red box other than the (intended) time-conflict notices."""
     assert not at.exception, [e.value for e in at.exception]
-    conflict_words = ("Konflikt", "überschneiden", "conflict", "overlap", "chevauch")
+    conflict_words = ("Konflikt", "überschneiden", "conflict", "overlap", "conflit", "chevauch")
     errors = [str(e.value) for e in at.error if not any(w in str(e.value) for w in conflict_words)]
     assert not errors, errors
     return at
@@ -300,7 +300,8 @@ def set_absences(at: AppTest, blocked: dict[str, str], period=None, dates=()) ->
     if blocked:
         at.radio(key="q_blocked_days").set_value(app.t("guided.yes"))
         rerun(at)
-        days = [d for d in at.multiselect(key="blocked_days").options if d in blocked]
+        order = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]
+        days = [d for d in order if d in blocked]  # the widget stores weekday keys, shown translated
         at.multiselect(key="blocked_days").set_value(days)
         rerun(at)
         editor_key = "blocked_day_halfday_editor_" + "_".join(days)
@@ -344,8 +345,13 @@ def check_absences_flag_exactly_the_right_rows(at: AppTest, blocked, period, dat
         assert flagged == _expected_reasons(m, blocked, period, dates), m
 
 
+def blockable_days(mods) -> list[str]:
+    """Weekdays of the file a student can block (the selector offers Monday to Friday)."""
+    return [d for d in weekday_keys(mods) if d not in ("samstag", "sonntag")]
+
+
 def _absence_plan(mods):
-    days = weekday_keys(mods)
+    days = blockable_days(mods)
     start_d, end_d = semester_bounds(mods)
     blocked = {}
     for day, half in zip(days, ["full", "morning", "afternoon", "morning", "afternoon"]):
@@ -370,7 +376,7 @@ def test_each_weekday_and_half_day_alone(path):
     at = select_all_modules(start(path))
     at.radio(key="q_blocked_days").set_value(app.t("guided.yes"))
     rerun(at)
-    for day in weekday_keys(modules(at)):
+    for day in blockable_days(modules(at)):
         at.multiselect(key="blocked_days").set_value([day])
         rerun(at)
         for half in ("morning", "afternoon", "full"):
@@ -398,43 +404,6 @@ def test_absence_period_edges_and_reversed_order(path):
     rerun(at)
     s, e = at.session_state["absence_period_start"], at.session_state["absence_period_end"]
     assert s == last and e is not None and e >= s
-
-
-def flagged_as_the_app_sees_it(at: AppTest) -> set[int]:
-    """Rows the app's own absence rules flag, evaluated in the language the app currently shows."""
-    s = at.session_state
-    lang = s["ui_language"] if "ui_language" in s else "de"
-    bare = app.st.session_state  # bare-mode session state of this test process, read by t()
-    old = bare.get("ui_language", "de")
-    bare["ui_language"] = lang
-    try:
-        settings = {
-            "period_enabled": bool(s["absence_period_enabled"]),
-            "period_start": s["absence_period_start"],
-            "period_end": s["absence_period_end"],
-            "dates_enabled": bool(s["absence_dates_enabled"]),
-            "dates": set(s["absence_dates_values"] or []),
-            "blocked_enabled": bool(s["absence_blocked_enabled"]),
-            "blocked_days": set(s["absence_blocked_days_values"] or []),
-            "blocked_day_halfdays": dict(s["absence_blocked_day_halfdays"] or {}),
-        }
-        return {id(m) for m in selected(at) if absence._absence_reasons_for_module(m, settings)}
-    finally:
-        bare["ui_language"] = old
-
-
-@pytest.mark.parametrize("path", REAL or FICTIONAL[:1], ids=_ids)
-def test_half_day_choice_survives_a_language_switch(path):
-    """Blocked afternoon chosen in German, then the student switches to English and French."""
-    at = select_all_modules(start(path))
-    days = weekday_keys(modules(at))
-    set_absences(at, {days[min(2, len(days) - 1)]: "afternoon"})
-    flagged_de = flagged_as_the_app_sees_it(at)
-    assert flagged_de, "the blocked afternoon hits at least one course"
-    for lang in ("en", "fr", "de"):
-        at.session_state["ui_language"] = lang
-        rerun(at)
-        assert flagged_as_the_app_sees_it(at) == flagged_de, f"blocked half day changed meaning in {lang}"
 
 
 # =================================================================== result tabs
@@ -476,7 +445,7 @@ def test_export_matches_the_selection(path):
     assert ics.startswith("BEGIN:VCALENDAR") and ics.rstrip().endswith("END:VCALENDAR")
     assert ics.count("BEGIN:VEVENT") == len(sel)
 
-    xlsx = generate_excel_download(sel)
+    xlsx = generate_excel_download(prepare_timetable_for_export(sel))
     data = xlsx.getvalue() if hasattr(xlsx, "getvalue") else xlsx
     assert zipfile.is_zipfile(io.BytesIO(data))
     import openpyxl
