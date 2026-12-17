@@ -870,11 +870,32 @@ def test_fresh_visit_quickstart_is_expanded_and_step_one_is_current():
     assert BADGE_DONE not in body
 
 
-def test_fresh_visit_shows_the_survey_tab_but_not_the_feedback_tab_by_default():
+def test_fresh_visit_shows_the_survey_tab_and_the_bug_tab_below_it_by_default():
     at = run_entry()
     values = widget_markdown(at)
     assert any("zp-survey" in v for v in values)
-    assert not any('class="zp-feedback"' in v for v in values)
+    assert any('class="zp-feedback zp-bug zp-feedback-bug-below"' in v for v in values)
+
+
+def test_feedback_widget_flag_off_removes_the_bug_tab():
+    at = run_entry("app_settings.SHOW_FEEDBACK_WIDGET = False")
+    assert not at.exception
+    assert not any("zp-bug" in v for v in widget_markdown(at))
+
+
+@pytest.mark.parametrize("feedback_on", [True, False])
+def test_a_crash_shows_a_plain_hint_and_is_still_raised(feedback_on):
+    at = run_entry(
+        f"app_settings.SHOW_FEEDBACK_WIDGET = {feedback_on}\n"
+        "upload_section._render_upload_section = lambda: 1 / 0\n",
+        stub_upload=False,
+    )
+    assert at.exception, "the error still reaches Streamlit (server log, AppTest)"
+    errors = [e.value for e in at.error]
+    expected = label("de", "app.crash_hint") if feedback_on else label("de", "app.crash_hint_email", email=__import__("app_settings").FEEDBACK_EMAIL)
+    assert expected in errors
+    # the bug tab is drawn before the page content, so it is there when it is needed
+    assert any("zp-bug" in v for v in widget_markdown(at)) is feedback_on
 
 
 def test_feedback_widget_flag_adds_the_feedback_tab():

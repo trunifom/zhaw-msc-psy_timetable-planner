@@ -50,8 +50,8 @@ SHOW_SURVEY_WIDGET: bool = True
 SURVEY_URL: str = "https://forms.cloud.microsoft/Pages/ResponsePage.aspx?id=nZ8aXR8gEEq5g0Uc9ly8HjVDynRD2QxBiVDpF1iRD2RURTYwM0hXUjRPTE5LQjgzS1VQVTZHTDFWUi4u"
 """Survey address; the QR code is generated from this same URL."""
 
-SHOW_FEEDBACK_WIDGET: bool = False
-"""Show the existing email/bug-report widget."""
+SHOW_FEEDBACK_WIDGET: bool = True
+"""Show the floating "⚠ Fehler melden" tab (email + QR code) below the survey tab."""
 
 FEEDBACK_EMAIL: str = "trug@zhaw.ch"
 """

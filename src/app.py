@@ -587,8 +587,27 @@ def main() -> None:
         with tabs_by_key["raw"]:
             render_raw_data()
 
+def _run_with_crash_hint() -> None:
+    """
+    Run main(); if it crashes, tell the student in plain words what to do
+    before Streamlit shows its own (on Community Cloud: redacted) error box.
+    The exception is re-raised unchanged, so it still reaches the server log
+    and AppTest. st.stop()/st.rerun() raise BaseException subclasses and are
+    not caught here.
+    """
+    try:
+        main()
+    except Exception:
+        logger.exception("Unhandled error while rendering the app.")
+        if settings.SHOW_FEEDBACK_WIDGET:
+            st.error(t("app.crash_hint"))
+        else:
+            st.error(t("app.crash_hint_email", email=settings.FEEDBACK_EMAIL))
+        raise
+
+
 # ==========================================
 # ENTRY POINT
 # ==========================================
 if __name__ == "__main__":
-    main()
+    _run_with_crash_hint()

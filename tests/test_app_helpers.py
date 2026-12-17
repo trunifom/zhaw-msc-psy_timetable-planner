@@ -1239,11 +1239,11 @@ def test_pilot_visibility_settings_control_rendered_widgets(monkeypatch, survey,
     assert not at.exception
     html = "\n".join(element.value for element in at.markdown)
     assert ('class="zp-feedback zp-survey"' in html) is survey
-    assert ("🐞</summary>" in html) is feedback
+    assert ('class="zp-feedback zp-bug' in html) is feedback
     assert any(element.key == "header_language_selector" for element in at.selectbox) is language
     assert any(element.key == "sidebar_theme_toggle" for element in at.toggle) is theme
     if survey and feedback:
-        assert 'class="zp-feedback zp-feedback-bug-below"' in html
+        assert 'class="zp-feedback zp-bug zp-feedback-bug-below"' in html
     if language and theme:
         at.selectbox(key="header_language_selector").select("English").run()
         assert not at.exception

@@ -92,11 +92,15 @@ def _render_feedback_widget() -> None:
     mailto = f"mailto:{settings.FEEDBACK_EMAIL}?subject={quote(t('feedback.mail_subject'))}&body={quote(t('feedback.mail_body'))}"
     qr_src = _qr_data_url(mailto)
 
+    # Since 2026-12-17 a labelled "⚠ Fehler melden" tab in the danger colour,
+    # right below the survey tab, so it is easy to find and cannot be mistaken
+    # for the survey (accent colour). On narrow screens only the ⚠ stays.
     position_class = " zp-feedback-bug-below" if settings.SHOW_SURVEY_WIDGET else ""
+    label = escape(t("feedback.tab_label"), quote=True)
     st.markdown(
         f"""
-        <details class="zp-feedback{position_class}">
-            <summary title="{t('feedback.tab_label')}">🐞</summary>
+        <details class="zp-feedback zp-bug{position_class}">
+            <summary title="{label}" aria-label="{label}"><span class="zp-bug-icon" aria-hidden="true">⚠</span><span class="zp-bug-label">{label}</span></summary>
             <div class="zp-feedback-panel">
                 <div class="zp-feedback-title">{t('feedback.title')}</div>
                 <div class="zp-feedback-text">{t('feedback.instructions')}</div>

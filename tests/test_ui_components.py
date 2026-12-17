@@ -454,9 +454,25 @@ def test_feedback_markup_has_no_unresolved_i18n_key_or_placeholder(feedback_html
         assert not re.search(r"feedback\.(title|instructions|email_label|button_label|qr_alt|tab_label)", html)
 
 
-def test_feedback_summary_shows_only_the_bug_glyph(feedback_html):
+@pytest.mark.parametrize("lang", ["de", "en", "fr"])
+def test_bug_tab_is_labelled_with_a_warning_sign_and_text(feedback_html, lang):
+    """2026-12-17: a visible "⚠ Fehler melden" label instead of a lone 🐞 that peeked out of the edge."""
+    st.session_state["ui_language"] = lang
     html = feedback_html()
-    assert re.search(r"<summary [^>]*>🐞</summary>", html)
+    label = get_text(lang, "feedback.tab_label")
+    summary = re.search(r"<summary [^>]*>(.*?)</summary>", html).group(1)
+    assert '<span class="zp-bug-icon" aria-hidden="true">⚠</span>' in summary
+    assert f'<span class="zp-bug-label">{label}</span>' in summary
+    assert f'aria-label="{label}"' in html
+    assert "🐞" not in html
+    assert 'class="zp-feedback zp-bug' in html
+
+
+def test_bug_tab_texts_ask_for_what_helps_to_fix_a_bug():
+    for lang in ("de", "en", "fr"):
+        body = get_text(lang, "feedback.mail_body")
+        assert body.count("?") >= 3  # what happened, where, last click
+        assert get_text(lang, "feedback.tab_label") != get_text(lang, "survey.tab_label")
 
 
 def test_feedback_is_a_details_element_so_no_rerun_is_triggered(feedback_html):
@@ -471,10 +487,10 @@ def test_feedback_image_has_fixed_dimensions_and_alt_text(feedback_html):
 
 
 def test_feedback_sits_below_the_survey_tab_only_when_the_survey_is_shown(feedback_html, monkeypatch):
-    assert 'class="zp-feedback"' in feedback_html()
+    assert 'class="zp-feedback zp-bug"' in feedback_html()
     assert "zp-feedback-bug-below" not in feedback_html()
     monkeypatch.setattr(settings, "SHOW_SURVEY_WIDGET", True)
-    assert 'class="zp-feedback zp-feedback-bug-below"' in feedback_html()
+    assert 'class="zp-feedback zp-bug zp-feedback-bug-below"' in feedback_html()
 
 
 def test_feedback_widget_is_deterministic(feedback_html):

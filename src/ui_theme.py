@@ -548,9 +548,28 @@ def _inject_design_system_css() -> None:
             font-size: 1.15rem;
             font-weight: 700;
         }}
+        /* "⚠ Fehler melden": same size and always-visible label as the survey
+           tab, but in the danger colour so the two cannot be confused. Text in
+           the page background colour: white on the light theme's dark red,
+           dark on the dark theme's light red - readable in both. */
+        .zp-feedback.zp-bug summary {{
+            background: var(--zp-danger);
+            color: var(--zp-bg);
+            opacity: 1;
+            transform: none;
+            padding: 0.8rem 0.9rem;
+            font-size: 1.15rem;
+            font-weight: 700;
+            white-space: nowrap;
+        }}
+        .zp-bug .zp-bug-icon {{ margin-right: 0.4rem; }}
+        .zp-feedback.zp-bug .zp-feedback-btn {{ background: var(--zp-danger); color: var(--zp-bg) !important; }}
         @media (max-width: 430px) {{
             .zp-survey .zp-survey-label {{ display: none; }}
             .zp-survey .zp-feedback-panel {{ max-width: calc(100vw - 65px); }}
+            .zp-bug .zp-bug-label {{ display: none; }}
+            .zp-bug .zp-bug-icon {{ margin-right: 0; }}
+            .zp-bug .zp-feedback-panel {{ max-width: calc(100vw - 65px); }}
         }}
         .zp-feedback-panel {{
             display: none;
@@ -635,4 +654,4 @@ def _inject_design_system_css() -> None:
         </style>
         """,
         unsafe_allow_html=True,
-    )
+    )

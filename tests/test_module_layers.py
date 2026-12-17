@@ -171,4 +171,5 @@ def test_app_py_defines_only_page_level_functions():
         "_keep_main_tab",
         "_main_tab_specs",
         "main",
+        "_run_with_crash_hint",  # entry point: crash hint around main() (2026-12-17)
     }

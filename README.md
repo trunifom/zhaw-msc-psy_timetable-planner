@@ -167,8 +167,9 @@ zum Feedback-Formular und einem QR-Code für das Handy. Beides verwendet
 wird lokal erzeugt. Die Umfrage soll nach dem Ausprobieren des Tools
 ausgefüllt werden.
 
-Der bisherige 🐞-Tab mit E-Mail-Link ist für die Testrunde ausgeblendet,
-aber über `SHOW_FEEDBACK_WIDGET` jederzeit wieder aktivierbar. Der
+Darunter sitzt der rote Tab „⚠ Fehler melden“ (E-Mail-Link und QR-Code,
+Schalter `SHOW_FEEDBACK_WIDGET`). Stürzt die App ab, weist ein kurzer
+Hinweis über der Fehlermeldung auf diesen Tab hin. Der
 Umfrage-Tab lässt sich über `SHOW_SURVEY_WIDGET` ausblenden. Alle
 Sichtbarkeitsschalter sind in [docs/SETTINGS-README.md](docs/SETTINGS-README.md)
 beschrieben.

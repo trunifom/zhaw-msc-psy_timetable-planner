@@ -40,10 +40,10 @@ Funktionen später ohne Codeänderung wieder aktiviert werden können.
 
 | Flag | Typ | Default | Wirkung |
 |---|---|---|---|
-| `FEEDBACK_EMAIL` | `str` | `"trug@zhaw.ch"` | Empfänger-Adresse des Feedback-Widgets (🐞-Tab). |
+| `FEEDBACK_EMAIL` | `str` | `"trug@zhaw.ch"` | Empfänger-Adresse des Tabs „⚠ Fehler melden“ und des Absturz-Hinweises. |
 | `SHOW_SURVEY_WIDGET` | `bool` | `True` | Zeigt den Umfrage-Tab mit Link und QR-Code. |
 | `SURVEY_URL` | `str` | Microsoft-Forms-Link | Adresse der Umfrage für Button und QR-Code. |
-| `SHOW_FEEDBACK_WIDGET` | `bool` | `False` | Zeigt/versteckt den bisherigen 🐞-Tab. |
+| `SHOW_FEEDBACK_WIDGET` | `bool` | `True` | Zeigt/versteckt den roten Tab „⚠ Fehler melden“ unter der Umfrage. |
 | `SHOW_LANGUAGE_SWITCHER` | `bool` | `False` | Zeigt/versteckt die Sprachwahl im Kopfbereich. |
 | `SHOW_THEME_SWITCHER` | `bool` | `False` | Zeigt/versteckt den Hell-/Dunkel-Umschalter in der Sidebar. |
 | `SHOW_RAW_DATA_TAB` | `bool` | `False` | Zeigt/versteckt den "🗄️ Rohdaten"-Tab komplett. |
@@ -66,10 +66,14 @@ der das jeweilige Flag einführt.)*
 
 ## Umfrage und Sichtbarkeit
 
-Für die studentische Testphase sind `SHOW_SURVEY_WIDGET = True` und
-`SHOW_FEEDBACK_WIDGET = False` gesetzt. Zum späteren Einblenden des
-🐞-Tabs `SHOW_FEEDBACK_WIDGET = True` setzen; beide Tabs lassen sich
-unabhängig voneinander anzeigen. Der Umfrage-Link wird nur in `SURVEY_URL`
+Seit 2026-12-17 sind beide Tabs am rechten Rand sichtbar:
+`SHOW_SURVEY_WIDGET = True` (blau, „Umfrage“) und
+`SHOW_FEEDBACK_WIDGET = True` (rot, „⚠ Fehler melden“, E-Mail an
+`FEEDBACK_EMAIL` plus QR-Code). Auf schmalen Bildschirmen bleibt beim
+Fehler-Tab nur das ⚠. Beide Tabs lassen sich unabhängig voneinander
+ausblenden. Stürzt die App ab, steht über der Streamlit-Fehlermeldung ein
+kurzer Hinweis, den Fehler über diesen Tab zu melden (ohne Tab: an
+`FEEDBACK_EMAIL`). Der Umfrage-Link wird nur in `SURVEY_URL`
 geändert; der QR-Code wird lokal aus derselben Adresse erzeugt.
 
 `SHOW_LANGUAGE_SWITCHER` und `SHOW_THEME_SWITCHER` schalten die jeweiligen
