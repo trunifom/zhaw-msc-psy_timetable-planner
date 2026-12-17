@@ -185,7 +185,7 @@ def render_timetable(modules: List) -> None:
         if fig is not None:
             st.plotly_chart(
                 fig,
-                use_container_width=True,
+                width="stretch",
                 config={"toImageButtonOptions": {"format": "png", "filename": "stundenplan", "scale": 2}},
             )
             st.caption(t("timetable.save_hint"))

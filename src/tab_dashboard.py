@@ -269,7 +269,7 @@ def render_dashboard(modules: List) -> None:
         st.caption(t("dashboard.chart.weekday_caption"))
         fig = _weekday_bar_figure(modules, color_sequence=_chart_palettes()["default"])
         if fig is not None:
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         else:
             st.info(t("dashboard.chart.no_data"))
 
@@ -291,6 +291,6 @@ def render_dashboard(modules: List) -> None:
         else:
             semester_timeline = _semester_heatmap_figure(modules, conflict_dates=conflict_dates)
             if semester_timeline is not None:
-                st.plotly_chart(semester_timeline, use_container_width=True)
+                st.plotly_chart(semester_timeline, width="stretch")
             else:
                 st.info(t("dashboard.chart.no_dated_rows"))
