@@ -9,8 +9,13 @@ upload, absences (weekdays, half days, period, single dates), all three
 selection modes, every course and group choice, filters, the four result
 tabs, export and the language switch - with every course list available:
 
-- the fictional catalogues in tests/fixtures/ (always, also on CI),
-- the real lists in data/real/ (git-ignored; skipped when absent).
+- by default only the small fictional list (a few minutes),
+- with E2E_ALL=1 the three fictional catalogues in tests/fixtures/ and
+  every real list in data/real/ (git-ignored; about an hour).
+
+It found two bugs on its first runs: the Excel export failed with pandas 3
+as soon as one cell was empty, and changing a blocked half day twice in a
+row dropped the second change.
 
 The upload is NOT stubbed out here: the AppTest script replaces only the
 file-uploader widget and hands the file bytes to the real
@@ -21,6 +26,7 @@ session reset run exactly as on the server.
 from __future__ import annotations
 
 import io
+import os
 import zipfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -42,8 +48,15 @@ FICTIONAL = [
     FIXTURES / "vorlesungsverzeichnis_bsc_vollstaendig_fiktiv.xlsx",
     FIXTURES / "vorlesungsverzeichnis_fiktiv.xlsx",
 ]
-REAL = sorted((ROOT / "data" / "real").glob("*.xlsx"))  # git-ignored; absent on CI
-ALL_FILES = FICTIONAL + REAL
+SMALL = FIXTURES / "vorlesungsverzeichnis_fiktiv.xlsx"
+
+# The full matrix (3 fictional + every real list) takes about an hour, so a
+# normal `pytest` runs it with the small fictional list only (a few minutes).
+# Set E2E_ALL=1 for the whole walk, e.g. before a release or when a new
+# semester's lists arrive:  E2E_ALL=1 python -m pytest tests/test_real_data_end_to_end.py
+FULL = os.environ.get("E2E_ALL") == "1"
+REAL = sorted((ROOT / "data" / "real").glob("*.xlsx")) if FULL else []  # git-ignored; absent on CI
+ALL_FILES = FICTIONAL + REAL if FULL else [SMALL]
 REAL_MSC = [p for p in REAL if "MSc" in p.name]
 REAL_BSC = [p for p in REAL if "BSc" in p.name]
 
@@ -407,7 +420,7 @@ def test_absences_with_half_days_period_and_single_dates(path):
     check_absences_flag_exactly_the_right_rows(at, blocked, period, dates)
 
 
-@pytest.mark.parametrize("path", REAL or FICTIONAL[:1], ids=_ids)
+@pytest.mark.parametrize("path", REAL or [SMALL], ids=_ids)
 def test_each_weekday_and_half_day_alone(path):
     """Every weekday of the file blocked on its own, as whole day, morning and afternoon."""
     at = select_plan(start(path))
@@ -424,7 +437,7 @@ def test_each_weekday_and_half_day_alone(path):
             check_absences_flag_exactly_the_right_rows(at, {day: half}, None, ())
 
 
-@pytest.mark.parametrize("path", REAL or FICTIONAL[:1], ids=_ids)
+@pytest.mark.parametrize("path", REAL or [SMALL], ids=_ids)
 def test_absence_period_edges_and_reversed_order(path):
     at = select_plan(start(path))
     first, last = semester_bounds(modules(at))
