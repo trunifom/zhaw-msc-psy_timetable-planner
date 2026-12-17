@@ -42,3 +42,22 @@ def test_no_pyflakes_findings_in_src_and_tests():
         timeout=120,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# Streamlit parameters that newer releases deprecate or drop. Streamlit
+# Community Cloud always installs the newest Streamlit (requirements.txt has
+# only a lower bound), while the local conda env is older - so a parameter
+# that still works locally can raise a TypeError on the server
+# (2026-12-17: `use_container_width` printed "will be removed after
+# 2025-12-31" on every chart).
+DEPRECATED_STREAMLIT_ARGS = ("use_container_width",)
+
+
+def test_no_deprecated_streamlit_arguments_in_src():
+    hits = [
+        f"{path.relative_to(ROOT)}:{number}"
+        for path in sorted((ROOT / "src").glob("*.py"))
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if any(f"{arg}=" in line for arg in DEPRECATED_STREAMLIT_ARGS)
+    ]
+    assert not hits, f"deprecated Streamlit arguments (use width='stretch'/'content'): {hits}"

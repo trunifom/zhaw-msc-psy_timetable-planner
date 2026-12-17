@@ -452,6 +452,48 @@ def test_absence_blocked_day_editor_is_keyed_by_the_selected_weekdays():
     assert "blocked_day_halfday_editor_montag_freitag" in at.session_state
 
 
+def _edit_halfday(at, day_key, i18n_key, *extra_reruns):
+    at.session_state[f"blocked_day_halfday_editor_{day_key}"] = {
+        "edited_rows": {0: {tr("de", "col.period"): tr("de", i18n_key)}}, "added_rows": [], "deleted_rows": [],
+    }
+    at.run()
+    for _ in extra_reruns:
+        at.run()
+    assert not at.exception
+    return at.session_state["absence_blocked_day_halfdays"][day_key]
+
+
+def test_absence_halfday_can_be_changed_twice_in_a_row():
+    """Regression 2026-12-17: the table was re-seeded from its own result on every rerun, so
+    Streamlit rebuilt it after each edit and every second change in a row was dropped
+    (morning, then afternoon -> stayed morning)."""
+    at = run(ABSENCE_BODY, semester())
+    at.radio(key="q_blocked_days").set_value(tr("de", "guided.yes")).run()
+    at.multiselect(key="blocked_days").set_value(["montag"]).run()
+    for key in ("guided.morning", "guided.afternoon", "guided.morning", "guided.full_day", "guided.afternoon"):
+        assert _edit_halfday(at, "montag", key) == tr("de", key)
+
+
+def test_absence_halfday_choice_survives_other_clicks_between_edits():
+    at = run(ABSENCE_BODY, semester())
+    at.radio(key="q_blocked_days").set_value(tr("de", "guided.yes")).run()
+    at.multiselect(key="blocked_days").set_value(["montag"]).run()
+    for key in ("guided.afternoon", "guided.morning", "guided.afternoon"):
+        assert _edit_halfday(at, "montag", key, "other click", "and another") == tr("de", key)
+
+
+def test_absence_halfday_table_starts_from_the_whole_day_after_hiding_it():
+    at = run(ABSENCE_BODY, semester())
+    at.radio(key="q_blocked_days").set_value(tr("de", "guided.yes")).run()
+    at.multiselect(key="blocked_days").set_value(["montag"]).run()
+    _edit_halfday(at, "montag", "guided.morning")
+    at.radio(key="q_blocked_days").set_value(tr("de", "guided.no")).run()
+    assert "blocked_day_halfday_seed" not in at.session_state
+    at.radio(key="q_blocked_days").set_value(tr("de", "guided.yes")).run()
+    at.multiselect(key="blocked_days").set_value(["montag"]).run()
+    assert at.session_state["absence_blocked_day_halfdays"] == {"montag": tr("de", "guided.full_day")}
+
+
 def test_absence_period_defaults_to_first_semester_day_and_the_day_after():
     at = run(ABSENCE_BODY, semester())
     at.radio(key="q_absence_period").set_value(tr("de", "guided.yes")).run()

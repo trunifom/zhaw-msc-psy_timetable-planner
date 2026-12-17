@@ -616,7 +616,7 @@ def test_preview_grid_with_dates_draws_chart_and_captions(fake):
     assert fake.popovers == [t("guided.step3_preview_caption")]
     (_, args, kwargs), = fake.of("plotly_chart")
     figure = args[0]
-    assert kwargs == {"use_container_width": True}
+    assert kwargs == {"width": "stretch"}
     assert len(figure.data) >= 1
     assert fake.of("info") == []
     assert len(fake.of("caption")) == 1  # no "excluded" notes

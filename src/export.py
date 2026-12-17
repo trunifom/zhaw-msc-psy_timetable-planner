@@ -404,7 +404,7 @@ def prepare_timetable_for_export(schedule_data: Iterable, undecided_courses: Ite
     if "ECTS" in df.columns and (pd.to_numeric(df["ECTS"], errors="coerce").fillna(0) == 0).all():
         df = df.drop(columns=["ECTS"])
     # Notes column only when at least one row has a note (keeps the sheet lean).
-    if "Hinweis" in df.columns and not df["Hinweis"].astype(str).str.strip().any():
+    if "Hinweis" in df.columns and not df["Hinweis"].fillna("").astype(str).str.strip().any():
         df = df.drop(columns=["Hinweis"])
 
     preferred_order = [
@@ -469,7 +469,10 @@ def _write_schedule_sheet(writer: Any, df: pd.DataFrame, sheet_name: str) -> Non
                 for cell in row:
                     cell.number_format = number_format
         if width is None:
-            width = min(max(df[col].astype(str).map(len).max(), len(str(col))) + 2, 80)
+            # fillna first: pandas 3 keeps NaN as NaN in astype(str) (pandas 2 made
+            # it "nan"), and len(NaN) raised - the Excel export failed on the
+            # server (pandas 3) as soon as one cell was empty.
+            width = min(max(df[col].fillna("").astype(str).map(len).max(), len(str(col))) + 2, 80)
         if idx <= 26:
             worksheet.column_dimensions[chr(64 + idx)].width = width
 

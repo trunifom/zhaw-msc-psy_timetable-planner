@@ -128,7 +128,7 @@ def _render_semester_preview_grid(all_modules: List[Any], selected_modules: List
         st.info(t("guided.step3_preview_no_dates"))
         return
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     if excluded_undated:
         st.caption(t("guided.step3_preview_excluded_caption", count=excluded_undated))
     if excluded_pruefungseinsicht:

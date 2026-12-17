@@ -581,7 +581,8 @@ def test_ects_column_does_not_modify_the_dataframe():
     snapshot = df.copy(deep=True)
     table_styles._ects_column(df)
     pd.testing.assert_frame_equal(df, snapshot)
-    assert df[c("ects")].dtype == object  # not silently coerced in place
+    # not silently coerced to numbers in place (text dtype is object in pandas 2, str in pandas 3)
+    assert not pd.api.types.is_numeric_dtype(df[c("ects")])
 
 
 def test_ects_column_other_columns_do_not_influence_the_decision():

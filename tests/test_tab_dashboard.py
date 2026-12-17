@@ -1021,7 +1021,7 @@ def test_dashboard_exam_card_flags_a_clash_and_an_unknown_date():
     table = frame_with_column(at, tr("en", "col.exam_name"))
     assert list(table[tr("en", "col.status")]) == [tr("en", "exam.status_conflict"), tr("en", "exam.status_unknown")]
     assert list(table[tr("en", "col.conflicts")]) == [1, 0]
-    assert table.iloc[1][tr("en", "col.date")] is None
+    assert pd.isna(table.iloc[1][tr("en", "col.date")])  # None (pandas 2) or NaN (pandas 3): an empty cell
 
 
 def test_dashboard_exam_card_is_the_only_table_with_exam_columns():

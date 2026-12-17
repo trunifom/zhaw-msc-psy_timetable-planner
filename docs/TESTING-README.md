@@ -986,3 +986,49 @@ Regeln, die sich dabei bewährt haben:
   Prüfung der Überlappungs-Prozente und des Dozierenden-Filters); sie wurden mit gezielten Tests geschlossen. Nicht
   geschlossen wurden rein kosmetische Fälle (Spaltenbreiten, `hide_index`, Ränder), die `AppTest` nicht sieht.
 - Die Gesamtsuite (3 847 Tests) läuft je nach Rechner 5 bis 10 Minuten (viele `AppTest`-Szenarien). Einzelne Dateien: `pytest tests/test_charts.py -q`.
+
+## Ende-zu-Ende mit echten Listen und Server-Umgebung (2026-12-17)
+
+Anlass: Auf dem Server stürzte Schritt 2a (Halbtag-Tabelle) mit einem
+pyarrow-`ImportError` ab. Lokal fiel das nicht auf, weil die Tests nur in
+`zhaw_planner_env` liefen (numpy 1.26, pandas 2.3, Streamlit 1.59). Streamlit
+Cloud installiert dagegen immer die neusten Pakete aus `requirements.txt`
+(Python 3.14, numpy 2, pandas 3, Streamlit 1.68).
+
+**`tests/test_real_data_end_to_end.py`**: Das Skript ersetzt nur das
+Upload-Feld. Die Datei geht durch das echte `upload_section.handle_file_upload`,
+danach läuft die App wie bei Studierenden: Upload, jedes Modul (in Paketen zu
+8) mit allen Kursen und jeder Gruppen-/Halbklassen-Option, Module entfernen,
+Kurs- und Zeilenmodus mit „Alle auswählen/abwählen“, Prüfungen ein/aus, jeder
+Filter und jede Sortierung, Abwesenheiten (Wochentage mit Halbtagen, Zeitraum,
+einzelne Tage; jeder Wochentag × Vormittag/Nachmittag/ganzer Tag einzeln),
+Dashboard- und Wochenplan-Ansichten, Export, Englisch/Französisch,
+MSc + BSc als Zusatzliste und der Wechsel auf das nächste Semester mit
+bestehenden Abwesenheiten.
+
+- Normaler `pytest`-Lauf: nur die kleine fiktive Liste (wenige Minuten).
+- Vollständig (3 fiktive Kataloge + alle Listen in `data/real/`, etwa eine
+  Stunde): `E2E_ALL=1 python -m pytest tests/test_real_data_end_to_end.py`
+  (PowerShell: `$env:E2E_ALL = "1"`). Bei neuen Semesterlisten laufen lassen.
+- Ein Klick dauert in AppTest mit allen 65 Modulen der BSc-Liste etwa 40 s.
+  Deshalb nutzen die Abläufe ausser der Modultabelle einen realistischen Plan
+  mit 10 Modulen.
+
+**Server-Umgebung lokal nachbauen** (ohne `zhaw_planner_env` zu verändern):
+
+```bash
+py -3.12 -m venv <ordner>/cloudenv
+<ordner>/cloudenv/Scripts/python -m pip install -r requirements.txt
+<ordner>/cloudenv/Scripts/python -m pytest tests -q -p no:cacheprovider
+```
+
+Gefunden und behoben am 2026-12-17:
+
+| Fehler | Nur auf dem Server? | Behebung |
+|---|---|---|
+| Excel-Export schlug fehl, sobald eine Zelle leer war (`len(NaN)`, pandas 3 lässt NaN in `astype(str)` stehen) | ja | `fillna("")` vor `astype(str)` in `export.py`; `map(str)` in `tab_raw_data.py` |
+| `use_container_width` bei Diagrammen (in neuen Streamlit-Versionen entfernt) | drohend | `width="stretch"`; `test_static_checks.py` verbietet den Parameter |
+| Zweite Halbtag-Änderung in Folge ging verloren (Tabelle wurde aus ihrem eigenen Ergebnis neu befüllt und dabei neu aufgebaut) | nein | feste Ausgangslage `blocked_day_halfday_seed`; Regressionstests in `test_guided_planning_units.py` |
+
+Verglichen in beiden Umgebungen: Einlesen aller 13 Listen (Zeile für Zeile) und
+alle Exporte (Kalender, Excel samt Spaltenbreiten, PDF) sind identisch.
