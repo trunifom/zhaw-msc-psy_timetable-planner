@@ -30,7 +30,7 @@ from streamlit.testing.v1 import AppTest
 
 import absence
 import app
-from course_logic import _module_group_key
+from course_logic import _module_group_key, _semester_date_bounds
 from export import generate_excel_download, generate_ics_download, prepare_timetable_for_export
 from ui_text import c
 
@@ -141,8 +141,8 @@ def select_plan(at: AppTest) -> AppTest:
 
 
 def semester_bounds(mods) -> tuple[date, date]:
-    dates = [m.datum for m in mods if m.datum]
-    return min(dates), max(dates)
+    """The semester as the app sees it (stand-alone events such as a graduation day do not count)."""
+    return _semester_date_bounds(mods)
 
 
 def weekday_keys(mods) -> list[str]:

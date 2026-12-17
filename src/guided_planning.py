@@ -190,11 +190,37 @@ def _render_guided_absence_step(all_modules: List[Any]) -> None:
                 # dropdown is the natural fit for this - Streamlit's
                 # SelectboxColumn already supports per-row option lists.
                 ordered_selected_days = [d for d in _blocking_weekday_keys() if d in blocked_days]
+                # The table's starting values ("seed") are fixed while the
+                # same weekdays are blocked in the same language. Seeding it
+                # from its own last result on every rerun (as before
+                # 2026-12-17) changed the editor's data after each edit;
+                # Streamlit then rebuilt the widget on the next rerun and
+                # dropped an edit made in that moment - changing a half day
+                # twice in a row (morning, then afternoon) kept the first
+                # choice. The seed is rebuilt only when the weekday set or
+                # the language changes (the editor gets a fresh key then
+                # anyway, see below) and dropped whenever the table is hidden.
+                editor_key = f"blocked_day_halfday_editor_{'_'.join(ordered_selected_days)}"
+                seed_id = (tuple(ordered_selected_days), st.session_state.get("ui_language", "de"))
+                seed = st.session_state.get("blocked_day_halfday_seed")
                 prev_halfdays = st.session_state.get("absence_blocked_day_halfdays", {}) or {}
+                pending_edits = (st.session_state.get(editor_key) or {}).get("edited_rows")
+                # Also re-seed when the editor holds no edits but the stored
+                # choice differs from the seed: the widget state is gone then
+                # (e.g. hidden and shown again), and the stored choice wins.
+                stale = bool(seed) and not pending_edits and any(
+                    prev_halfdays.get(d, t("guided.full_day")) != v for d, v in seed["values"].items()
+                )
+                if not seed or seed.get("id") != seed_id or stale:
+                    seed = {
+                        "id": seed_id,
+                        "values": {d: prev_halfdays.get(d, t("guided.full_day")) for d in ordered_selected_days},
+                    }
+                    st.session_state.blocked_day_halfday_seed = seed
                 halfday_rows = [
                     {
                         c("weekday"): t(f"weekday.{day_key}"),
-                        c("period"): prev_halfdays.get(day_key, t("guided.full_day")),
+                        c("period"): seed["values"][day_key],
                     }
                     for day_key in ordered_selected_days
                 ]
@@ -224,12 +250,15 @@ def _render_guided_absence_step(all_modules: List[Any]) -> None:
                     # a small, fixed, already-validated set (see
                     # _blocking_weekday_keys()), so joining them directly
                     # into the key string is safe.
-                    key=f"blocked_day_halfday_editor_{'_'.join(ordered_selected_days)}",
+                    key=editor_key,
                 )
                 # Row order is preserved by data_editor (no sorting/
                 # reordering happens), so zipping back against
                 # ordered_selected_days is safe.
                 blocked_day_halfdays = dict(zip(ordered_selected_days, edited_halfdays[c("period")].tolist()))
+
+        if not blocked_day_halfdays:  # table hidden: its widget state is gone, so is its seed
+            st.session_state.pop("blocked_day_halfday_seed", None)
 
         st.session_state.absence_blocked_enabled = has_blocked_days == t("guided.yes")
         st.session_state.absence_blocked_days_values = blocked_days
